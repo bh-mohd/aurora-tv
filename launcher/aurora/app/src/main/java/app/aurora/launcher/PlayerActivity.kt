@@ -199,7 +199,7 @@ class PlayerActivity : ComponentActivity() {
         ready = false
         droppedTotal = 0
         handler.removeCallbacks(showOpening)
-        handler.postDelayed(showOpening, 900)
+        handler.postDelayed(showOpening, 10_000)   // only if it still has not started after 10 s
         textChosen = false
         cuesLogged = 0
         recoveries = 0
