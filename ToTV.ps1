@@ -279,7 +279,7 @@ Add-Type -Namespace ToTV -Name Native -MemberDefinition @'
         Background="Transparent" AllowDrop="True" Foreground="White"
         FontFamily="Segoe UI Variable Display, Segoe UI">
   <WindowChrome.WindowChrome>
-    <WindowChrome GlassFrameThickness="-1" CaptionHeight="56" ResizeBorderThickness="6" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    <WindowChrome GlassFrameThickness="-1" CaptionHeight="56" ResizeBorderThickness="6" CornerRadius="0" UseAeroCaptionButtons="True"/>
   </WindowChrome.WindowChrome>
   <Window.TaskbarItemInfo><TaskbarItemInfo/></Window.TaskbarItemInfo>
   <Window.Resources>
