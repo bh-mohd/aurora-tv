@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mockup C · Liquid Lens</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#000;overflow:hidden;font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;color:#fff}
+#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;overflow:hidden;background:#07080d}
+
+/* ambient backdrop: the focused title, blurred (on the TV this is a pre-blurred image, so it costs nothing) */
+.bg{position:absolute;inset:-80px;opacity:0;transition:opacity 1s ease;filter:blur(38px) saturate(1.3) brightness(.62)}
+.bg.on{opacity:1}
+.bg svg{width:100%;height:100%;display:block}
+.tint{position:absolute;inset:0;mix-blend-mode:soft-light;pointer-events:none}
+.vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(1400px 900px at 50% 35%,transparent 40%,rgba(5,6,10,.85) 100%),linear-gradient(0deg,rgba(5,6,10,.85),transparent 55%)}
+.grain{position:absolute;inset:0;opacity:.07;pointer-events:none;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)'/%3E%3C/svg%3E")}
+
+/* top */
+.clock{position:absolute;left:96px;top:46px;display:flex;align-items:baseline;gap:22px;z-index:3}
+.clock b{font-size:64px;font-weight:200;letter-spacing:-1px}
+.clock span{font-size:20px;letter-spacing:3px;text-transform:uppercase;opacity:.65}
+.drops{position:absolute;right:96px;top:40px;display:flex;gap:26px;align-items:center;z-index:3}
+.drop{border-radius:50%;display:grid;place-items:center;position:relative;transition:transform .35s cubic-bezier(.3,1.4,.5,1);
+  box-shadow:inset 0 2px 3px rgba(255,255,255,.7),inset 0 -8px 16px rgba(0,0,0,.3),0 12px 28px rgba(0,0,0,.45)}
+.drop::after{content:"";position:absolute;left:18%;top:9%;width:45%;height:30%;border-radius:50%;background:radial-gradient(ellipse,rgba(255,255,255,.75),transparent 70%);filter:blur(1px)}
+.drop.big{width:96px;height:96px}.drop.small{width:72px;height:72px}
+.drop.yt{background:radial-gradient(circle at 40% 35%,#ff7b7b,#e8141a 60%,#7a0006)}
+.drop.pv{background:radial-gradient(circle at 40% 35%,#8fd3ff,#138bff 60%,#002f73);font-weight:800;font-size:26px;letter-spacing:-1px}
+.drop.ut{background:radial-gradient(circle at 40% 35%,rgba(255,255,255,.32),rgba(255,255,255,.06) 70%);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.drop svg{width:42%;height:42%;position:relative;z-index:1}
+.drop.focus{transform:scale(1.12)}
+.dlabel{position:absolute;right:96px;top:150px;z-index:3;font-size:18px;letter-spacing:3px;text-transform:uppercase;opacity:0;transition:opacity .3s}
+.dlabel.show{opacity:.8}
+
+/* hero text */
+.hero{position:absolute;left:96px;top:168px;width:1080px;z-index:3}
+.kick{font-size:18px;letter-spacing:4px;text-transform:uppercase;opacity:.75;display:flex;gap:12px;align-items:center}
+.kick i{width:9px;height:9px;border-radius:50%;background:#9effd0;box-shadow:0 0 14px #9effd0}
+.ht{font-size:94px;font-weight:700;letter-spacing:-2.5px;line-height:1;margin:14px 0 14px}
+.hm{font-size:23px;opacity:.85}
+.hs{font-size:23px;line-height:1.45;opacity:.72;margin-top:12px;max-width:820px;height:66px;overflow:hidden}
+
+/* inspiration board: loose collage, focused poster drops on top */
+.board{position:absolute;left:1270px;top:160px;width:600px;height:360px;z-index:2}
+.pin{position:absolute;border-radius:14px;overflow:hidden;box-shadow:0 18px 40px rgba(0,0,0,.55)}
+.pin svg{display:block;width:100%;height:100%}
+.pin.back{width:130px;height:195px;filter:brightness(.6) saturate(.8)}
+.pin.front{width:210px;height:315px;left:195px;top:10px;z-index:5;box-shadow:0 0 0 2px rgba(255,255,255,.85),0 30px 70px rgba(0,0,0,.7)}
+.pin.front.drop-in{animation:dropin .55s cubic-bezier(.3,1.4,.5,1)}
+@keyframes dropin{from{transform:translateY(-40px) rotate(-8deg) scale(.9);opacity:0}}
+.board .note{position:absolute;right:6px;bottom:-30px;z-index:6;font-size:15px;letter-spacing:3px;text-transform:uppercase;opacity:.6}
+
+/* rows */
+.label{position:absolute;left:96px;z-index:3;font-size:22px;font-weight:600;display:flex;gap:14px;align-items:baseline}
+.label small{font-size:17px;font-weight:400;opacity:.6}
+.sync{position:absolute;right:96px;top:784px;z-index:3;font-size:17px;opacity:.6;display:flex;gap:10px;align-items:center}
+.sync::before{content:"";width:8px;height:8px;border-radius:50%;background:#9effd0;box-shadow:0 0 10px #9effd0}
+.viewport{position:absolute;left:0;right:0;z-index:3;overflow:hidden;padding:0 96px}
+.track{position:relative;display:flex;transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+
+/* continue watching: cinema tickets torn where you stopped */
+#tix{top:560px;height:220px}
+#tix .track{gap:28px;padding-top:16px}
+.ticket{flex:none;width:340px;height:180px;border-radius:20px;overflow:hidden;position:relative;transition:transform .35s cubic-bezier(.3,1.4,.5,1);box-shadow:0 16px 36px rgba(0,0,0,.5)}
+.ticket svg{display:block;width:100%;height:100%}
+.ticket .seen{position:absolute;left:0;top:0;bottom:0;-webkit-backdrop-filter:grayscale(1) brightness(.55);backdrop-filter:grayscale(1) brightness(.55)}
+.ticket .perf{position:absolute;top:0;bottom:0;width:0;border-left:2px dashed rgba(255,255,255,.75)}
+.ticket .perf::before,.ticket .perf::after{content:"";position:absolute;left:-12px;width:22px;height:22px;border-radius:50%;background:#07080d}
+.ticket .perf::before{top:-11px}.ticket .perf::after{bottom:-11px}
+.ticket .pct{position:absolute;top:12px;left:14px;font-size:15px;font-weight:700;letter-spacing:1px;opacity:.85}
+.ticket .info{position:absolute;left:14px;right:14px;bottom:12px}
+.ticket .t{font-size:22px;font-weight:700;text-shadow:0 2px 10px rgba(0,0,0,.8);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ticket .s{font-size:16px;opacity:.85;text-shadow:0 2px 8px rgba(0,0,0,.8)}
+.ticket.focus{transform:scale(1.05)}
+
+/* SSD shelf: every title as a spine; the focused one opens into its poster */
+#shelf{top:812px;height:240px}
+#shelf .track{gap:10px;padding-top:12px}
+.spine{flex:none;width:46px;height:210px;border-radius:12px;overflow:hidden;position:relative;transition:width .4s cubic-bezier(.3,1.25,.5,1);box-shadow:0 12px 26px rgba(0,0,0,.5)}
+.spine svg{position:absolute;left:0;top:0;width:140px;height:210px;display:block}
+.spine .band{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:12px 0;transition:opacity .3s}
+.spine .band span{writing-mode:vertical-rl;transform:rotate(180deg);font-size:16px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;white-space:nowrap;max-height:150px;overflow:hidden}
+.spine .band em{font-style:normal;font-size:12px;opacity:.75}
+.spine .dot{position:absolute;top:8px;right:8px;width:9px;height:9px;border-radius:50%;background:#9effd0;box-shadow:0 0 10px #9effd0;z-index:2}
+.spine.open{width:140px}
+.spine.open .band{opacity:0}
+
+/* the liquid lens: one glass droplet that flows to whatever you focus */
+#lens{position:absolute;z-index:8;pointer-events:none;border-radius:24px;
+  transition:left .5s cubic-bezier(.3,1.35,.5,1),top .5s cubic-bezier(.3,1.35,.5,1),width .5s cubic-bezier(.3,1.35,.5,1),height .5s cubic-bezier(.3,1.35,.5,1),border-radius .4s;
+  -webkit-backdrop-filter:brightness(1.12) saturate(1.5) contrast(1.05);backdrop-filter:brightness(1.12) saturate(1.5) contrast(1.05);
+  box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.8),inset 4px 0 8px rgba(255,90,150,.35),inset -4px 0 8px rgba(80,200,255,.38),
+    inset 0 14px 24px rgba(255,255,255,.16),inset 0 -10px 20px rgba(0,0,0,.18),0 22px 50px rgba(0,0,0,.45),0 0 46px rgba(170,200,255,.28)}
+#lens::before{content:"";position:absolute;left:8%;top:5%;width:46%;height:28%;border-radius:50%;
+  background:radial-gradient(ellipse at 40% 40%,rgba(255,255,255,.55),transparent 70%)}
+#lens::after{content:"";position:absolute;right:10%;bottom:8%;width:18%;height:10%;border-radius:50%;background:radial-gradient(ellipse,rgba(255,255,255,.3),transparent 70%)}
+
+.hint{position:absolute;left:50%;transform:translateX(-50%);top:62px;z-index:4;font-size:16px;opacity:.5}
+.toast{position:absolute;left:50%;top:150px;transform:translate(-50%,-30px);z-index:9;border-radius:22px;padding:18px 32px;font-size:22px;opacity:0;transition:.35s;
+  background:rgba(255,255,255,.14);-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.5)}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="bg" id="bg0"></div><div class="bg" id="bg1"></div>
+  <div class="tint" id="tint"></div><div class="vig"></div><div class="grain"></div>
+
+  <div class="clock"><b id="time">23:48</b><span id="greet">Good evening</span></div>
+  <div class="hint">Mockup C · Liquid Lens &nbsp;·&nbsp; arrow keys, Enter</div>
+  <div class="drops" id="drops"></div>
+  <div class="dlabel" id="dlabel"></div>
+
+  <div class="hero">
+    <div class="kick"><i></i><span id="hk"></span></div>
+    <div class="ht" id="ht"></div>
+    <div class="hm" id="hm"></div>
+    <div class="hs" id="hs"></div>
+  </div>
+
+  <div class="board" id="board"><div class="note">Inspiration</div></div>
+
+  <div class="label" style="top:528px">Pick up where you left off <small>torn where you stopped</small></div>
+  <div class="viewport" id="tix"><div class="track"></div></div>
+  <div class="label" style="top:778px">Your SSD shelf <small>every film and show on the drive</small></div>
+  <div class="sync" id="sync"></div>
+  <div class="viewport" id="shelf"><div class="track"></div></div>
+
+  <div id="lens"></div>
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+const PALS=[["#ff7a59","#3b0d3a","#ffd29a"],["#1fd1f9","#0b1a4a","#b621fe"],["#f9d423","#3a1c71","#ff4e50"],["#43e97b","#06283d","#38f9d7"],
+ ["#ff9a9e","#2b1055","#fecfef"],["#f6d365","#1d2b64","#fda085"],["#a18cd1","#16121f","#fbc2eb"],["#ff512f","#16222a","#dd2476"],
+ ["#00c6ff","#1a1a2e","#0072ff"],["#e0c3fc","#2c3e50","#8ec5fc"],["#fc466b","#0f0c29","#3f5efb"],["#c6ea8d","#1e3c2f","#fe90af"]];
+const esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;");
+function rng(seed){let s=(seed*7919+17)%2147483647||1;return()=>(s=s*16807%2147483647)/2147483647}
+let UID=0;
+/* Made-up poster art (no real films), drawn as SVG from a seed */
+function art(seed,W,H,title){
+  const r=rng(seed+3),[a,b,c]=PALS[seed%PALS.length],id="p"+(UID++),t=seed%6,m=Math.min(W,H);let g="";
+  const defs=`<defs><linearGradient id="${id}b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${b}"/><stop offset="1" stop-color="#050510"/></linearGradient>
+   <radialGradient id="${id}s"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${a}"/></radialGradient>
+   <linearGradient id="${id}f" x1="0" y1="0" x2="0" y2="1"><stop offset=".5" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".85"/></linearGradient></defs>`;
+  if(t===0){const cx=W*(.3+.4*r()),cy=H*.42,rr=m*(.28+.12*r());
+    g+=`<circle cx="${cx}" cy="${cy}" r="${rr}" fill="url(#${id}s)"/>`;
+    for(let i=0;i<7;i++)g+=`<rect x="0" y="${cy+rr*.15+i*rr*.13}" width="${W}" height="${rr*.03+i*m*.004}" fill="${b}"/>`;
+    g+=`<rect x="0" y="${cy+rr*.98}" width="${W}" height="${H}" fill="${b}"/>`;
+  }else if(t===1){g+=`<circle cx="${W*.72}" cy="${H*.24}" r="${m*.09}" fill="${c}"/>`;
+    for(let k=0;k<3;k++){let p=`0,${H}`;const base=H*(.55+k*.12);for(let x=0;x<=W+1;x+=W/6)p+=` ${x},${base-r()*H*.18}`;p+=` ${W},${H}`;
+      g+=`<polygon points="${p}" fill="${k===2?"#05050f":a}" opacity="${.35+k*.3}"/>`}
+  }else if(t===2){g+=`<g transform="rotate(${-30+r()*60} ${W/2} ${H/2})">`;
+    for(let i=-8;i<16;i++)g+=`<rect x="${-W}" y="${i*m*.12}" width="${W*3}" height="${m*.05}" fill="${i%2?a:c}" opacity="${.5+r()*.5}"/>`;
+    g+=`</g><circle cx="${W*.5}" cy="${H*.45}" r="${m*.22}" fill="#05050f" opacity=".88"/>`;
+  }else if(t===3){const hx=W/2,hy=H*.42,hr=m*.12;
+    g+=`<circle cx="${hx}" cy="${hy}" r="${m*.42}" fill="url(#${id}s)" opacity=".9"/><ellipse cx="${hx}" cy="${hy}" rx="${hr*.8}" ry="${hr}" fill="#05050f"/>
+     <path d="M${hx-m*.36},${H} C${hx-m*.3},${hy+hr*1.6} ${hx-hr},${hy+hr*1.1} ${hx},${hy+hr*1.1} C${hx+hr},${hy+hr*1.1} ${hx+m*.3},${hy+hr*1.6} ${hx+m*.36},${H} Z" fill="#05050f"/>`;
+  }else if(t===4){const hz=H*.58,sw=m*.006;
+    g+=`<circle cx="${W/2}" cy="${hz}" r="${m*.25}" fill="url(#${id}s)"/><rect x="0" y="${hz}" width="${W}" height="${H-hz}" fill="#05050f"/>`;
+    for(let i=-8;i<=8;i++)g+=`<line x1="${W/2}" y1="${hz}" x2="${W/2+i*W*.18}" y2="${H}" stroke="${a}" stroke-width="${sw}" opacity=".8"/>`;
+    for(let i=1;i<9;i++){const y=hz+(H-hz)*Math.pow(i/9,1.8);g+=`<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="${a}" stroke-width="${sw}" opacity=".8"/>`}
+  }else{for(let k=0;k<5;k++){const y0=H*(.32+k*.13),amp=m*(.04+r()*.05);let d=`M0,${y0}`;
+      for(let x=0,i=0;x<W;x+=W/8,i++)d+=` Q${x+W/16},${y0+(i%2?amp:-amp)} ${x+W/8},${y0}`;
+      g+=`<path d="${d} L${W},${H} L0,${H} Z" fill="${k%2?a:c}" opacity="${.25+k*.15}"/>`}}
+  let tx="";
+  if(title){const st=seed%3,fam=st===0?"Georgia,serif":st===1?"Arial Black,Segoe UI,sans-serif":"Bahnschrift,Segoe UI,sans-serif";
+    const lines=[];let cur="";for(const w of title.split(" ")){if((cur+" "+w).trim().length>11&&cur){lines.push(cur);cur=w}else cur=(cur+" "+w).trim()}lines.push(cur);
+    const fs=W*(lines.length>1?.115:.13);
+    lines.forEach((l,i)=>{tx+=`<text x="${W/2}" y="${H*.9-(lines.length-1-i)*fs*1.05}" text-anchor="middle" font-family="${fam}" font-size="${fs}" font-weight="${st===0?400:800}" ${st===0?'font-style="italic"':""} letter-spacing="${st===2?fs*.08:0}" fill="#fff">${esc(st===1?l.toUpperCase():l)}</text>`})}
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">${defs}<rect width="${W}" height="${H}" fill="url(#${id}b)"/>${g}<rect width="${W}" height="${H}" fill="url(#${id}f)"/>${tx}</svg>`;
+}
+
+/* Your SSD library (sample, invented titles) */
+const LIB=[
+ ["Ember Coast","Film","2h 04m · Drama","A lighthouse keeper's daughter returns to the burning coast she fled ten years ago."],
+ ["Low Tide Kings","Series","Season 2 · Crime","Two brothers run the only harbour bar left in a town the sea is slowly taking back."],
+ ["The Quiet Orbit","Film","1h 52m · Sci-fi","The last engineer on a silent space station starts hearing a radio show from 1963."],
+ ["Paper Moons","Film","1h 41m · Romance","A forger of old maps falls for the archivist hired to expose her."],
+ ["Northbound","Series","Season 1 · Thriller","A night train, nine strangers and a ticket that should not exist."],
+ ["Glasshouse","Series","Season 3 · Drama","Three generations of florists and one greenhouse full of secrets."],
+ ["Midnight Radio","Film","1h 58m · Mystery","Every caller to a late-night show describes a crime before it happens."],
+ ["Cinder Season","Film","2h 11m · Adventure","Smoke jumpers race a wildfire across a valley with no way out."],
+ ["Hollow Pines","Series","Season 1 · Horror","A forest town where the trees remember everyone who left."],
+ ["Velvet Hours","Film","1h 47m · Music","A jazz pianist gets one last night to finish the song she never wrote."],
+ ["Neon Monsoon","Film","2h 02m · Action","A courier crosses a flooded megacity with a package that keeps ticking."],
+ ["Desert Choir","Film","1h 39m · Documentary","Singers from six villages meet in the dunes for one night a year."],
+ ["Kite Weather","Series","Season 2 · Comedy","A failing kite shop, a windy town and a family that never agrees."],
+ ["Iron Bloom","Film","2h 15m · Sci-fi","Robots tending the last garden on Earth find a seed that should not grow."],
+ ["Salt & Static","Series","Season 1 · Drama","A pirate radio crew broadcasting from an abandoned sea fort."],
+ ["The Last Lighthouse","Film","1h 55m · Drama","Two keepers, one island and a storm that lasts a whole winter."],
+ ["Atlas of Small Things","Series","Season 1 · Documentary","Tiny worlds filmed up close: moss, ants, frost and rain."],
+ ["Wolf Hour","Film","1h 44m · Thriller","A night nurse has until dawn to prove a patient is not who he says."],
+ ["Satellite Hearts","Series","Season 2 · Romance","Two astronomers on opposite sides of the world share one telescope."],
+ ["Copper Rain","Film","1h 50m · Western","A mining town, a drought and a stranger who brings the rain."],
+ ["Orchard Road","Film","1h 36m · Family","A summer of apple picking that changes a family for good."],
+ ["Blue Hour Club","Series","Season 1 · Mystery","Retired detectives meet at dawn to solve the cases no one closed."],
+ ["Thunder Garden","Film","2h 07m · Fantasy","A gardener discovers her plants can call storms."],
+ ["Lantern Street","Series","Season 4 · Drama","Life on one street of night markets, told one stall at a time."]
+];
+const CW=[[1,"S02 · E05","23 min left",.64],[0,"Film","1h 08m left",.42],[4,"S01 · E03","9 min left",.86],[5,"S03 · E01","38 min left",.18],[2,"Film","52 min left",.55],[12,"S02 · E08","14 min left",.7]];
+const NEWSET=new Set([13,6,17]);
+const SHELF=[13,6,17,...LIB.map((_,i)=>i).filter(i=>![13,6,17].includes(i))];
+const BOARD=[[7,30,-12,0],[10,0,9,175],[14,440,-7,185],[16,455,10,10],[23,250,-3,190]];
+const APPS=[["yt big","YouTube",'<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="#fff"/></svg>'],["pv big","Prime Video","pv"],
+ ["ut small","Inputs",'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><rect x="3" y="6" width="18" height="11" rx="2"/><path d="M8 21h8M12 17v4"/></svg>'],
+ ["ut small","Settings",'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>']];
+const $=s=>document.querySelector(s),stage=$("#stage");
+
+const drops=APPS.map(([k,n,ic])=>{const d=document.createElement("div");d.className="drop "+k;d.innerHTML=ic;$("#drops").appendChild(d);return d});
+const tix=CW.map(([i,ep,left,p])=>{const d=document.createElement("div");d.className="ticket";
+  d.innerHTML=art(i+50,340,180)+`<div class="seen" style="width:${p*100}%"></div><div class="perf" style="left:${p*100}%"></div>
+   <div class="pct">${Math.round(p*100)}%</div><div class="info"><div class="t">${esc(LIB[i][0])}</div><div class="s">${ep} · ${left}</div></div>`;
+  $("#tix .track").appendChild(d);return d});
+const spines=SHELF.map(i=>{const d=document.createElement("div");d.className="spine";const [a,b]=PALS[i%PALS.length];
+  d.innerHTML=art(i,140,210,LIB[i][0])+`<div class="band" style="background:linear-gradient(180deg,${a},${b})"><em>${LIB[i][1]==="Series"?"TV":"FILM"}</em><span>${esc(LIB[i][0])}</span><em>${2015+i%10}</em></div>`+(NEWSET.has(i)?'<div class="dot"></div>':"");
+  $("#shelf .track").appendChild(d);return d});
+// inspiration board
+BOARD.forEach(([i,x,rot,y])=>{const p=document.createElement("div");p.className="pin back";p.style.cssText=`left:${x}px;top:${y}px;transform:rotate(${rot}deg)`;p.innerHTML=art(i+7,130,195,LIB[i][0]);$("#board").appendChild(p)});
+const front=document.createElement("div");front.className="pin front";$("#board").appendChild(front);
+$("#sync").textContent=`${LIB.length} titles · ${NEWSET.size} new today · synced from PC 2 h ago`;
+
+const ROWS=[{els:drops,i:0,kind:"app"},{els:tix,i:0,kind:"tix",shift:0,vp:$("#tix")},{els:spines,i:0,kind:"shelf",shift:0,vp:$("#shelf")}];
+let cur=1,flip=0,lastBg=-1,lastFront=-1;
+function pos(el){let x=0,y=0;for(let n=el;n&&n!==stage;n=n.offsetParent){x+=n.offsetLeft;y+=n.offsetTop}return{x,y}}
+function setBg(i){if(i===lastBg)return;lastBg=i;const n=$("#bg"+(flip^1)),o=$("#bg"+flip);n.innerHTML=art(i+100,640,360);n.classList.add("on");o.classList.remove("on");flip^=1}
+function setFront(i){if(i===lastFront)return;lastFront=i;front.innerHTML=art(i,210,315,LIB[i][0]);front.style.transform=`rotate(${i%2?2.5:-3}deg)`;
+  front.classList.remove("drop-in");void front.offsetWidth;front.classList.add("drop-in")}
+function hero(i,extra){const L=LIB[i];$("#hk").textContent="From your SSD · "+L[1];$("#ht").textContent=L[0];$("#hm").textContent=extra||L[2];$("#hs").textContent=L[3];setBg(i);setFront(i)}
+const lens=$("#lens");let lastLens=null;
+function moveLens(x,y,w,h,rad){const pad=8;
+  lens.style.cssText=`left:${x-pad}px;top:${y-pad}px;width:${w+pad*2}px;height:${h+pad*2}px;border-radius:${rad}`;
+  if(lastLens&&(Math.abs(lastLens-x)>4))lens.animate([{transform:"scale(1.07,.9)"},{transform:"scale(.97,1.04)"},{transform:"scale(1,1)"}],{duration:520,easing:"ease-out"});
+  lastLens=x}
+function focus(){document.querySelectorAll(".focus,.open").forEach(e=>e.classList.remove("focus","open"));
+  const row=ROWS[cur],el=row.els[row.i];el.classList.add(row.kind==="shelf"?"open":"focus");
+  $("#dlabel").classList.toggle("show",row.kind==="app");
+  if(row.kind==="app"){const p=pos(el),s=el.offsetWidth;moveLens(p.x,p.y,s,s,"50%");$("#dlabel").textContent=APPS[row.i][1];return}
+  const vis=1920-192;let left,w,h;
+  if(row.kind==="tix"){left=row.i*(340+28);w=340;h=180}else{left=row.i*(46+10);w=140;h=210}
+  if(left+w-row.shift>vis)row.shift=left+w-vis;if(left-row.shift<0)row.shift=left;
+  row.vp.querySelector(".track").style.transform=`translateX(${-row.shift}px)`;
+  const tp=pos(row.vp.querySelector(".track"));moveLens(tp.x+left-row.shift,tp.y+(row.kind==="tix"?16:12),w,h,row.kind==="tix"?"24px":"16px");
+  if(row.kind==="tix"){const x=CW[row.i];hero(x[0],`${x[1]} · ${x[2]}`)}
+  else{const i=SHELF[row.i];hero(i,LIB[i][2]+(NEWSET.has(i)?" · new on your SSD today":""))}}
+function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("show"),1800)}
+function enter(){const row=ROWS[cur];if(row.kind==="app"){const n=APPS[row.i][1];toast(n==="Inputs"?"Opens the HDMI / input picker":n==="Settings"?"Opens TV Settings":"Opens "+n);return}
+  const i=row.kind==="tix"?CW[row.i][0]:SHELF[row.i];toast(`${row.kind==="tix"?"Resumes":"Plays"} “${LIB[i][0]}” from your SSD`)}
+addEventListener("keydown",e=>{const row=ROWS[cur];
+  if(e.key==="ArrowRight")row.i=Math.min(row.i+1,row.els.length-1);else if(e.key==="ArrowLeft")row.i=Math.max(row.i-1,0);
+  else if(e.key==="ArrowDown")cur=Math.min(cur+1,2);else if(e.key==="ArrowUp")cur=Math.max(cur-1,0);
+  else if(e.key==="Enter"){enter();return}else return;e.preventDefault();focus()});
+ROWS.forEach((row,ri)=>row.els.forEach((el,ci)=>{el.addEventListener("mouseenter",()=>{cur=ri;row.i=ci;focus()});el.addEventListener("click",enter)}));
+function fit(){const s=Math.min(innerWidth/1920,innerHeight/1080);stage.style.transform=`translate(-50%,-50%) scale(${s})`}
+function tick(){const d=new Date(),h=d.getHours();$("#time").textContent=d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hour12:false});
+  $("#greet").textContent=h<5?"Late night":h<12?"Good morning":h<18?"Good afternoon":"Good evening";
+  // colour of the room follows the time of day
+  $("#tint").style.background=h<5||h>=22?"radial-gradient(1200px 700px at 20% 0%,#2a3cff,transparent 70%)":h<12?"radial-gradient(1200px 700px at 20% 0%,#ffb38a,transparent 70%)":h<18?"radial-gradient(1200px 700px at 20% 0%,#7fd8ff,transparent 70%)":"radial-gradient(1200px 700px at 20% 0%,#ff6aa8,transparent 70%)"}
+addEventListener("resize",fit);fit();tick();setInterval(tick,30000);focus();
+</script>
+</body>
+</html>

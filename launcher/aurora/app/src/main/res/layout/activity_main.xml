@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:clipChildren="false">
+
+    <!-- backdrop: two layers that cross-fade -->
+    <ImageView android:id="@+id/bgA" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="centerCrop" android:alpha="0" android:importantForAccessibility="no" />
+    <ImageView android:id="@+id/bgB" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="centerCrop" android:alpha="0" android:importantForAccessibility="no" />
+
+    <!-- status chips -->
+    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="top|end" android:layout_marginTop="22dp" android:layout_marginEnd="48dp"
+        android:orientation="horizontal">
+        <LinearLayout android:id="@+id/ssdChip" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:background="@drawable/glass_pill" android:gravity="center_vertical"
+            android:paddingStart="11dp" android:paddingEnd="11dp" android:paddingTop="6dp" android:paddingBottom="6dp">
+            <View android:layout_width="5dp" android:layout_height="5dp" android:background="@drawable/led" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="5dp"
+                android:text="SSD" android:textSize="9.5sp" android:fontVariationSettings="'wght' 700" />
+            <TextView android:id="@+id/ssdText" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="5dp" android:textSize="8.5sp" android:textColor="@color/text_faint"
+                android:fontVariationSettings="'wght' 600" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/clockChip" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="7dp"
+            android:background="@drawable/glass_pill" android:gravity="center_vertical"
+            android:paddingStart="11dp" android:paddingEnd="11dp" android:paddingTop="5dp" android:paddingBottom="5dp">
+            <TextClock android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:format24Hour="HH:mm" android:format12Hour="HH:mm" android:textSize="12sp" android:fontVariationSettings="'wght' 700" />
+            <TextClock android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="5dp"
+                android:format24Hour="EEE d MMM" android:format12Hour="EEE d MMM" android:textSize="8.5sp"
+                android:textColor="@color/text_faint" android:fontVariationSettings="'wght' 600" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- hero -->
+    <LinearLayout android:id="@+id/hero" android:layout_width="520dp" android:layout_height="wrap_content"
+        android:layout_marginStart="48dp" android:layout_marginTop="62dp" android:orientation="vertical">
+        <LinearLayout android:id="@+id/tags" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+        <!-- title: the official logo art when TMDB has a readable one, otherwise text -->
+        <FrameLayout android:layout_width="match_parent" android:layout_height="80dp" android:layout_marginTop="10dp">
+            <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="match_parent"
+                android:textSize="56sp" android:fontVariationSettings="'wght' 800"
+                android:letterSpacing="-0.03" android:maxLines="1" android:gravity="center_vertical|start"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="28sp" android:autoSizeMaxTextSize="56sp"
+                android:autoSizeStepGranularity="2sp"
+                android:shadowColor="#73000000" android:shadowRadius="20" android:shadowDy="3" />
+            <ImageView android:id="@+id/logo" android:layout_width="wrap_content" android:layout_height="match_parent"
+                android:maxWidth="400dp" android:adjustViewBounds="true" android:scaleType="fitStart"
+                android:layout_gravity="start|center_vertical" android:visibility="gone" android:importantForAccessibility="no" />
+        </FrameLayout>
+        <TextView android:id="@+id/meta" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:textSize="12.5sp" android:textColor="@color/text_dim"
+            android:fontVariationSettings="'wght' 600" android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/synopsis" android:layout_width="400dp" android:layout_height="wrap_content"
+            android:visibility="gone" android:layout_marginTop="7dp" android:textSize="12sp" android:textColor="#C2FFFFFF"
+            android:lineSpacingMultiplier="1.25" android:maxLines="2" android:ellipsize="end" />
+        <LinearLayout android:id="@+id/buttons" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp" android:orientation="horizontal">
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:background="@drawable/btn_primary" android:gravity="center_vertical"
+                android:paddingStart="17dp" android:paddingEnd="17dp" android:paddingTop="9dp" android:paddingBottom="9dp">
+                <TextView android:id="@+id/primaryText" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textColor="@color/ink" android:textSize="11.5sp" android:fontVariationSettings="'wght' 700" />
+                <ProgressBar android:id="@+id/primaryProg" style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="55dp" android:layout_height="3dp" android:layout_marginStart="7dp"
+                    android:minHeight="3dp" android:maxHeight="3dp" android:max="1000" android:progressDrawable="@drawable/progress_dark" />
+                <TextView android:id="@+id/primaryLeft" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="7dp" android:textColor="#B30A0C18" android:textSize="9sp" android:fontVariationSettings="'wght' 600" />
+            </LinearLayout>
+            <TextView android:id="@+id/secondary" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="8dp" android:background="@drawable/glass_pill"
+                android:paddingStart="17dp" android:paddingEnd="17dp" android:paddingTop="9dp" android:paddingBottom="9dp"
+                android:textSize="11.5sp" android:fontVariationSettings="'wght' 700" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- rows -->
+    <androidx.recyclerview.widget.RecyclerView android:id="@+id/rows"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:layout_marginTop="165dp" android:paddingTop="100dp" android:paddingBottom="320dp"
+        android:clipToPadding="false" android:clipChildren="false" android:overScrollMode="never"
+        android:descendantFocusability="afterDescendants" />
+
+    <TextView android:id="@+id/credit" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end" android:layout_margin="10dp" android:textSize="7sp"
+        android:textColor="#59FFFFFF" android:visibility="gone"
+        android:text="Posters and info from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB." />
+</FrameLayout>

@@ -1,0 +1,823 @@
+package app.aurora.launcher
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+
+/**
+ * Aurora's player: the picture goes straight to the TV's video plane at the file's own resolution,
+ * with glass controls, audio and subtitle pickers, picture and speed options, resume and "up next".
+ */
+@OptIn(UnstableApi::class)
+class PlayerActivity : ComponentActivity() {
+
+    companion object {
+        fun play(c: Context, f: File, next: List<String>) {
+            c.startActivity(
+                Intent(c, PlayerActivity::class.java)
+                    .putExtra("path", f.path).putExtra("start", resumeAt(c, f.path))
+                    .putStringArrayListExtra("next", ArrayList(next))
+            )
+        }
+
+        fun playEpisode(c: Context, e: Episode) = play(c, e.file, e.show.after(e).take(30).map { it.file.path })
+
+        private fun resumeAt(c: Context, path: String): Long {
+            val p = Progress.get(c, path)
+            return if (p != null && p.frac in 0.02f..0.93f) p.pos else 0L
+        }
+
+        private val VIDEO = setOf("mkv", "mp4", "avi", "m4v", "mov", "ts", "webm")
+        private val SUB_SIZES = floatArrayOf(0.72f, 0.85f, 0.98f)
+    }
+
+    private lateinit var video: PlayerView
+    private lateinit var controls: View
+    private lateinit var osd: TextView
+    private lateinit var seek: SeekBarView
+    private lateinit var timeCur: TextView
+    private lateinit var timeTotal: TextView
+    private lateinit var endsAt: TextView
+    private lateinit var pTitle: TextView
+    private lateinit var pSub: TextView
+    private lateinit var buttons: LinearLayout
+    private lateinit var panel: View
+    private lateinit var panelTitle: TextView
+    private lateinit var panelHint: TextView
+    private lateinit var panelList: LinearLayout
+    private lateinit var info: TextView
+    private lateinit var subs: SubtitleView
+    private lateinit var pauseBar: View
+    private lateinit var pauseTime: TextView
+    private lateinit var pauseTotal: TextView
+    private lateinit var pauseProg: android.widget.ProgressBar
+    private lateinit var playBtn: TextView
+    private lateinit var nextBtn: TextView
+    private var returnFocus: View? = null
+
+    private var player: ExoPlayer? = null
+    private var path = ""
+    private var titleKey = ""
+    private val queue = ArrayList<String>()
+    private var textChosen = false
+    private var cuesLogged = 0
+    private var recoveries = 0
+    private var resumeOffer = 0L   // where you stopped last time; OK jumps there while the note shows
+    private var upNext = false
+    private var swallowUp = false
+    private var videoDecoder = ""
+    private var audioDecoder = ""
+    private val handler = Handler(Looper.getMainLooper())
+    private val prefs by lazy { getSharedPreferences("player", MODE_PRIVATE) }
+
+    private val saver = object : Runnable { override fun run() { save(); handler.postDelayed(this, 5000) } }
+    private val ticker = object : Runnable { override fun run() { tick(); handler.postDelayed(this, 500) } }
+    private val hideControls = Runnable { setControls(false) }
+    private val hideOsd = Runnable { osd.visibility = View.GONE; osd.tag = null; upNext = false; resumeOffer = 0L; showPausedPill() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val first = intent.getStringExtra("path") ?: return finish()
+        intent.getStringArrayListExtra("next")?.let { queue.addAll(it) }
+        setContentView(R.layout.activity_player)
+        video = findViewById(R.id.video)
+        controls = findViewById(R.id.controls); osd = findViewById(R.id.osd); seek = findViewById(R.id.seek)
+        timeCur = findViewById(R.id.timeCur); timeTotal = findViewById(R.id.timeTotal); endsAt = findViewById(R.id.endsAt)
+        pTitle = findViewById(R.id.pTitle); pSub = findViewById(R.id.pSub); buttons = findViewById(R.id.buttons)
+        panel = findViewById(R.id.panel); panelTitle = findViewById(R.id.panelTitle); panelHint = findViewById(R.id.panelHint)
+        panelList = findViewById(R.id.panelList); info = findViewById(R.id.info)
+        subs = findViewById(R.id.subs); pauseBar = findViewById(R.id.pauseBar)
+        pauseTime = findViewById(R.id.pauseTime); pauseTotal = findViewById(R.id.pauseTotal); pauseProg = findViewById(R.id.pauseProg)
+        video.subtitleView?.visibility = View.GONE   // we draw subtitles in our own layer
+
+        video.resizeMode = prefs.getInt("resize", AspectRatioFrameLayout.RESIZE_MODE_FIT)
+        styleSubtitles()
+        buildButtons()
+        seek.onSeek = { seekBy(it); bumpHide() }
+        seek.onCenter = { togglePlay() }
+
+        // the TV decodes AC3/EAC3/AAC/FLAC/Opus itself; FFmpeg covers DTS, DTS-HD and TrueHD
+        val rf = DefaultRenderersFactory(this)
+            .setEnableDecoderFallback(true)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        // files are read in big blocks (see FastFileSource): long 4K MKVs used to take ~12 s to open
+        val p = ExoPlayer.Builder(this, rf)
+            .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(androidx.media3.datasource.DataSource.Factory { FastFileSource() }))
+            .build()
+        player = p
+        video.player = p
+        p.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                diag("state ${when (state) { Player.STATE_BUFFERING -> "loading"; Player.STATE_READY -> "ready"; Player.STATE_ENDED -> "ended"; else -> "idle" }} after ${System.currentTimeMillis() - loadedAt} ms")
+                if (state == Player.STATE_READY && !ready) { ready = true; if (osd.tag == "opening") { handler.removeCallbacks(hideOsd); hideOsd.run() } }
+                if (state == Player.STATE_ENDED) onEnded()
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { diag("play=$playWhenReady reason=$reason after ${System.currentTimeMillis() - loadedAt} ms") }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { updatePlayButton(); bumpHide(); showPausedPill() }
+            override fun onTracksChanged(tracks: Tracks) = pickSubtitles(tracks)
+            override fun onCues(cueGroup: CueGroup) {
+                subs.setCues(cueGroup.cues.map { tidy(it) })
+                if (cuesLogged < 3 && cueGroup.cues.isNotEmpty()) {
+                    cuesLogged++
+                    diag("subtitle shown: " + cueGroup.cues.joinToString(" / ") { (it.text ?: "[picture]").toString().take(60) })
+                }
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                diag("error: ${error.errorCodeName} ${error.message}")
+                // a damaged spot in the file or a decoder hiccup: restart the decoder just past it (up to 3 times)
+                val pl = player
+                if (pl != null && recoveries < 3 && error.errorCode in setOf(
+                        PlaybackException.ERROR_CODE_DECODING_FAILED, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                        PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED)) {
+                    recoveries++
+                    val at = pl.currentPosition + 1500L * recoveries
+                    pl.prepare()
+                    pl.seekTo(at)
+                    pl.playWhenReady = true
+                    osd("Skipped a damaged moment in the file", 2500)
+                    diag("recovered at ${fmt(at)} (attempt $recoveries)")
+                    return
+                }
+                Toast.makeText(this@PlayerActivity, "Can't play this file (${error.errorCodeName})", Toast.LENGTH_LONG).show()
+            }
+        })
+        p.addAnalyticsListener(object : AnalyticsListener {
+            override fun onDroppedVideoFrames(t: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+                droppedTotal += droppedFrames
+                diag("dropped $droppedFrames video frames in ${elapsedMs / 1000} s (total $droppedTotal)")
+            }
+            override fun onVideoDecoderInitialized(t: AnalyticsListener.EventTime, name: String, initializedMs: Long, durationMs: Long) { videoDecoder = name }
+            override fun onAudioDecoderInitialized(t: AnalyticsListener.EventTime, name: String, initializedMs: Long, durationMs: Long) { audioDecoder = name }
+        })
+        load(first, intent.getLongExtra("start", 0L))
+        handler.post(ticker)
+    }
+
+    // ---------- loading ----------
+
+    private fun load(p: String, start: Long) {
+        path = p
+        loadedAt = System.currentTimeMillis()
+        ready = false
+        droppedTotal = 0
+        handler.removeCallbacks(showOpening)
+        handler.postDelayed(showOpening, 900)
+        textChosen = false
+        cuesLogged = 0
+        recoveries = 0
+        upNext = false
+        val f = File(p)
+        when (val item = Current.library?.byPath?.get(p)) {
+            is Episode -> { pTitle.text = item.show.title; pSub.text = item.label + (item.title?.let { "  ·  $it" } ?: "") }
+            is Movie -> { pTitle.text = item.title; pSub.text = listOfNotNull(item.year?.toString(), if (item.uhd) "4K" else null).joinToString("  ·  ") }
+            else -> { pTitle.text = f.nameWithoutExtension; pSub.text = "" }
+        }
+        nextBtn.visibility = if (queue.isNotEmpty()) View.VISIBLE else View.GONE
+        titleKey = when (val it = Current.library?.byPath?.get(p)) { is Episode -> it.show.key; is Movie -> it.key; else -> "file:$p" }
+
+        val subFiles = subtitlesFor(f)
+        val subs = subFiles.map { s ->
+            val src = Subs.utf8(this, s)   // non-UTF-8 files (old Arabic/Western encodings) get a UTF-8 copy
+            MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(src))
+                .setMimeType(when (s.extension.lowercase()) { "vtt" -> MimeTypes.TEXT_VTT; "ass", "ssa" -> MimeTypes.TEXT_SSA; else -> MimeTypes.APPLICATION_SUBRIP })
+                .setLanguage(guessLanguage(s.name) ?: Subs.language(src))
+                .setLabel(("from file " + s.nameWithoutExtension.removePrefix(f.nameWithoutExtension).trim(' ', '.', '-', '_')).trim())
+                .build()
+        }
+        diag("load ${f.name}: subtitle files = " + subFiles.joinToString { it.name }.ifBlank { "none" })
+        val item = MediaItem.Builder().setUri(Uri.fromFile(f)).setSubtitleConfigurations(subs).build()
+        player?.apply {
+            // audio: what you chose for this show/film, else its original language (from TMDB), else the file's default
+            val audio = prefs.getString("audio:$titleKey", null) ?: Art.info(titleKey)?.lang
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT).clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .setPreferredAudioLanguages(*listOfNotNull(audio).toTypedArray())
+                .build()
+            setMediaItem(item, 0L)   // always from the beginning; see the "press OK to continue" note
+            prepare()
+            playWhenReady = true
+        }
+        resumeOffer = start
+        if (start > 0) { osd("Press OK to continue from ${fmt(start)}", 8000); osd.tag = "resume" }
+    }
+
+    /** "Show S01E05 Title.en.srt" next to "Show S01E05 Title.mkv"; in a folder with one video, every subtitle file. */
+    private fun subtitlesFor(f: File): List<File> {
+        val all = f.parentFile?.listFiles() ?: return emptyList()
+        val subs = all.filter { it.extension.lowercase() in setOf("srt", "vtt", "ass", "ssa") }
+        val base = f.nameWithoutExtension
+        val exact = subs.filter { it.nameWithoutExtension.startsWith(base, ignoreCase = true) }
+        val chosen = if (exact.isNotEmpty()) exact else if (all.count { it.extension.lowercase() in VIDEO } == 1) subs else emptyList()
+        return chosen.sortedBy { it.name.length }
+    }
+
+    private fun guessLanguage(name: String): String? {
+        val n = name.lowercase()
+        return when {
+            Regex("""[._ \-\[(](en|eng|english)([._ \-\])]|$)""").containsMatchIn(n) -> "en"
+            Regex("""[._ \-\[(](ar|ara|arabic)([._ \-\])]|$)""").containsMatchIn(n) -> "ar"
+            else -> null
+        }
+    }
+
+    // ---------- automatic subtitle choice ----------
+
+    /** Your last choice first (or Off), then the TV's language, English, Arabic; full tracks beat "forced" ones. */
+    private fun pickSubtitles(tracks: Tracks) {
+        diag("tracks: " + tracks.groups.joinToString { g ->
+            val f = g.getTrackFormat(0)
+            "type${g.type} ${f.sampleMimeType} ${f.language ?: "-"} '${f.label ?: ""}' ok=${g.isSupported} on=${g.isSelected}"
+        })
+        if (info.visibility == View.VISIBLE) info.text = infoText()
+        if (textChosen) return
+        val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
+        if (groups.isEmpty()) return
+        textChosen = true
+        val p = player ?: return
+        val choice = prefs.getString("sub:$titleKey", null)
+        if (choice == "off") {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            return
+        }
+        val wanted = listOfNotNull(choice, "ar", Locale.getDefault().language, "en").distinct()
+        fun rank(g: Tracks.Group): Int {
+            val f = g.getTrackFormat(0)
+            val i = wanted.indexOf(f.language?.take(2)?.lowercase()).let { if (it >= 0) it else wanted.size }
+            val forced = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 || (f.label ?: "").contains("forced", true)
+            return i * 10 + (if (forced) 5 else 0)
+        }
+        val best = groups.minByOrNull { rank(it) } ?: return
+        val track = (0 until best.length).firstOrNull { best.isTrackSupported(it) } ?: return
+        selectText(best, track)
+        diag("chose subtitle: ${best.getTrackFormat(0).language ?: "-"} '${best.getTrackFormat(0).label ?: ""}'")
+    }
+
+    private fun selectText(g: Tracks.Group, track: Int) {
+        val p = player ?: return
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, track))
+            .build()
+    }
+
+    // ---------- controls ----------
+
+    private fun buildButtons() {
+        playBtn = button(R.drawable.ic_pause, "Pause") { togglePlay() }
+        button(R.drawable.ic_back10, "10s") { seekBy(-10_000) }
+        button(R.drawable.ic_fwd10, "10s") { seekBy(10_000) }
+        nextBtn = button(R.drawable.ic_next, "Next episode") { playNext() }
+        button(R.drawable.ic_audio, "Audio") { openAudio(it) }
+        button(R.drawable.ic_subs, "Subtitles") { openSubtitles(it) }
+        button(R.drawable.ic_picture, "Picture") { openPicture(it) }
+        button(R.drawable.ic_speed, "Speed") { openSpeed(it) }
+        button(R.drawable.ic_info, "Info") { toggleInfo() }
+    }
+
+    private fun button(icon: Int, label: String, action: (View) -> Unit): TextView {
+        val t = TextView(this).apply {
+            text = label
+            textSize = 10.5f
+            fontVariationSettings = "'wght' 700"
+            setTextColor(getColorStateList(R.color.pill_text))
+            background = getDrawable(R.drawable.pill_focus_dark)
+            setPadding(dp(12f), dp(8f), dp(14f), dp(8f))
+            gravity = Gravity.CENTER_VERTICAL
+            isFocusable = true
+            isClickable = true
+            val d = getDrawable(icon)!!.mutate()
+            d.setBounds(0, 0, dp(16f), dp(16f))
+            setCompoundDrawablesRelative(d, null, null, null)
+            compoundDrawablePadding = dp(6f)
+            compoundDrawableTintList = getColorStateList(R.color.pill_text)
+            setOnClickListener { action(it); bumpHide() }
+        }
+        buttons.addView(t, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8f) })
+        return t
+    }
+
+    private fun updatePlayButton() {
+        val playing = player?.playWhenReady == true
+        val d = getDrawable(if (playing) R.drawable.ic_pause else R.drawable.ic_play)!!.mutate()
+        d.setBounds(0, 0, dp(16f), dp(16f))
+        playBtn.setCompoundDrawablesRelative(d, null, null, null)
+        playBtn.text = if (playing) "Pause" else "Play"
+    }
+
+    private fun setControls(show: Boolean) {
+        handler.removeCallbacks(hideControls)
+        if (show) {
+            if (controls.visibility != View.VISIBLE) {
+                controls.animate().cancel()
+                controls.alpha = 0f
+                controls.visibility = View.VISIBLE
+                controls.animate().alpha(1f).setDuration(180).start()
+            }
+            if (osd.tag == "paused") { osd.visibility = View.GONE; osd.tag = null }
+            pauseBar.visibility = View.GONE   // one timeline: the control bar's own takes over
+            if (!controls.hasFocus()) (returnFocus?.takeIf { it.visibility == View.VISIBLE } ?: playBtn).requestFocus()
+            subs.setBottomPaddingFraction(0.30f)   // keep subtitles above the control bar
+            tick()
+            diag("controls: ${pTitle.text} | ${pSub.text} | ${timeCur.text} / ${timeTotal.text} | ${endsAt.text} | buttons: " +
+                (0 until buttons.childCount).map { buttons.getChildAt(it) as TextView }.filter { it.visibility == View.VISIBLE }.joinToString { it.text })
+            bumpHide()
+        } else {
+            controls.animate().cancel()
+            controls.animate().alpha(0f).setDuration(180).withEndAction { controls.visibility = View.GONE }.start()
+            subs.setBottomPaddingFraction(0.08f)
+            info.visibility = View.GONE
+            handler.postDelayed({ showPausedPill() }, 200)
+        }
+    }
+
+    private fun bumpHide() {
+        handler.removeCallbacks(hideControls)
+        if (controls.visibility == View.VISIBLE && panel.visibility != View.VISIBLE) {
+            handler.postDelayed(hideControls, 5000)
+        }
+    }
+
+    private fun togglePlay() {
+        val p = player ?: return
+        if (!ready && p.playbackState == Player.STATE_BUFFERING) return   // still opening: OK must not pause it before it starts
+        if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+        p.playWhenReady = !p.playWhenReady
+        updatePlayButton()
+        showPausedPill()
+    }
+
+    /** While paused with the controls hidden, a small "Paused" pill stays on screen. */
+    /** While paused with the controls hidden, a small timeline stays on screen. */
+    private fun showPausedPill() {
+        val paused = player?.playWhenReady == false
+        val show = paused && controls.visibility != View.VISIBLE && panel.visibility != View.VISIBLE
+        pauseBar.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            if (osd.tag != "resume") osd.visibility = View.GONE
+            updatePauseBar()
+        }
+    }
+
+    private fun updatePauseBar() {
+        val p = player ?: return
+        val dur = p.duration.takeIf { it > 0 } ?: 0L
+        pauseTime.text = fmt(p.currentPosition)
+        pauseTotal.text = if (dur > 0) fmt(dur) else ""
+        pauseProg.progress = if (dur > 0) (p.currentPosition * 1000 / dur).toInt() else 0
+    }
+
+    private fun seekBy(delta: Long) {
+        val p = player ?: return
+        val dur = p.duration.takeIf { it > 0 } ?: return
+        val to = (p.currentPosition + delta).coerceIn(0, dur - 1000)
+        p.seekTo(to)
+        if (pauseBar.visibility == View.VISIBLE) { updatePauseBar(); tick(); return }   // paused: the timeline shows it
+        if (controls.visibility != View.VISIBLE) {
+            osd("${if (delta > 0) "+" else "−"}${abs(delta) / 1000}s   ·   ${fmt(to)} / ${fmt(dur)}", 1500)
+        }
+        tick()
+    }
+
+    private fun osd(text: String, ms: Long) {
+        osd.tag = null
+        osd.text = text
+        osd.visibility = View.VISIBLE
+        handler.removeCallbacks(hideOsd)
+        handler.postDelayed(hideOsd, ms)
+    }
+
+    private fun tick() {
+        val p = player ?: return
+        val dur = p.duration.takeIf { it > 0 } ?: 0L
+        val pos = p.currentPosition
+        if (controls.visibility == View.VISIBLE) {
+            seek.duration = dur
+            seek.position = pos
+            seek.buffered = p.bufferedPosition
+            seek.invalidate()
+            timeCur.text = fmt(pos)
+            timeTotal.text = if (dur > 0) fmt(dur) else ""
+            if (dur > 0) {
+                val left = ((dur - pos) / p.playbackParameters.speed).toLong()
+                endsAt.text = "Ends at " + SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + left))
+            }
+        }
+        if (info.visibility == View.VISIBLE) info.text = infoText()
+        // offer the next episode during the credits
+        if (!upNext && queue.isNotEmpty() && dur > 60_000 && dur - pos in 1..25_000 && p.isPlaying) {
+            upNext = true
+            val label = (Current.library?.byPath?.get(queue[0]) as? Episode)?.label ?: "next episode"
+            osd.text = "Up next: $label   ·   press OK to play now"
+            osd.visibility = View.VISIBLE
+            handler.removeCallbacks(hideOsd)
+            handler.postDelayed(hideOsd, 25_000)
+        }
+    }
+
+    // ---------- panels ----------
+
+    private class Item(val label: String, val detail: String?, val selected: Boolean, val action: () -> Unit)
+
+    private fun openPanel(from: View, title: String, hint: String, items: List<Item>) {
+        returnFocus = from
+        handler.removeCallbacks(hideControls)
+        controls.visibility = View.GONE
+        panelTitle.text = title
+        panelHint.text = hint
+        panelList.removeAllViews()
+        var focusMe: View? = null
+        val colors = getColorStateList(R.color.pill_text)
+        for (it in items) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = getDrawable(R.drawable.item_focus)
+                setPadding(dp(14f), dp(9f), dp(14f), dp(9f))
+                isFocusable = true
+                isClickable = true
+                isSelected = it.selected
+                setOnClickListener { _ -> it.action(); closePanel() }
+            }
+            row.addView(TextView(this).apply {
+                text = (if (it.selected) "✓  " else "") + it.label
+                textSize = 12f; fontVariationSettings = "'wght' 700"; setTextColor(colors); isDuplicateParentStateEnabled = true
+            })
+            if (!it.detail.isNullOrBlank()) row.addView(TextView(this).apply {
+                text = it.detail
+                textSize = 8.5f; fontVariationSettings = "'wght' 600"; setTextColor(colors); alpha = 0.75f; isDuplicateParentStateEnabled = true
+            })
+            panelList.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4f) })
+            if (it.selected && focusMe == null) focusMe = row
+        }
+        panel.visibility = View.VISIBLE
+        (focusMe ?: panelList.getChildAt(0))?.requestFocus()
+        diag("panel $title: " + items.joinToString(" | ") { (if (it.selected) "*" else "") + it.label + (it.detail?.let { d -> " ($d)" } ?: "") })
+    }
+
+    private fun closePanel() {
+        panel.visibility = View.GONE
+        setControls(true)
+        returnFocus?.requestFocus()   // back to the button the panel was opened from
+    }
+
+    private fun openAudio(from: View) {
+        val p = player ?: return
+        val items = ArrayList<Item>()
+        for (g in p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }) {
+            for (i in 0 until g.length) {
+                val f = g.getTrackFormat(i)
+                val ok = g.isTrackSupported(i)
+                val detail = listOfNotNull(codecName(f), channels(f.channelCount), f.label?.takeIf { it.isNotBlank() },
+                    if (!ok) "can't play on this TV" else null).joinToString("  ·  ")
+                items += Item(langName(f.language), detail, g.isTrackSelected(i)) {
+                    if (ok) {
+                        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+                        f.language?.let { prefs.edit().putString("audio:$titleKey", it).apply() }
+                    }
+                }
+            }
+        }
+        if (items.isEmpty()) items += Item("No audio tracks found", null, false) {}
+        openPanel(from, "Audio", "${items.size} track${if (items.size != 1) "s" else ""} in this file", items)
+    }
+
+    private fun openSubtitles(from: View) {
+        val p = player ?: return
+        val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val count = groups.sumOf { it.length }
+        val items = ArrayList<Item>()
+        items += Item("Off", null, groups.none { it.isSelected }) {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            prefs.edit().putBoolean("subOff", true).putString("sub:$titleKey", "off").apply()
+        }
+        for (g in groups) {
+            for (i in 0 until g.length) {
+                val f = g.getTrackFormat(i)
+                val ok = g.isTrackSupported(i)
+                val forced = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0
+                val detail = listOfNotNull(codecName(f), f.label?.takeIf { it.isNotBlank() }, if (forced) "forced (signs only)" else null,
+                    if (!ok) "can't show on this TV" else null).joinToString("  ·  ")
+                items += Item(langName(f.language), detail, g.isTrackSelected(i)) {
+                    if (ok) {
+                        selectText(g, i)
+                        val e = prefs.edit().putBoolean("subOff", false)
+                        f.language?.let { e.putString("subLang", it).putString("sub:$titleKey", it) }
+                        e.apply()
+                    }
+                }
+            }
+        }
+        val size = prefs.getInt("subSize", 1)
+        listOf("Small", "Medium", "Large").forEachIndexed { i, n ->
+            items += Item("Text size: $n", null, size == i) { prefs.edit().putInt("subSize", i).apply(); styleSubtitles() }
+        }
+        val look = prefs.getInt("subLook", 0)
+        listOf("Soft shadow" to "Clean, like streaming apps (recommended)", "Outline" to "Thin black edge", "Dark box" to "Easiest to read on bright scenes")
+            .forEachIndexed { i, (n, d) -> items += Item("Style: $n", d, look == i) { prefs.edit().putInt("subLook", i).apply(); styleSubtitles() } }
+        openPanel(from, "Subtitles", "$count track${if (count != 1) "s" else ""}, in the file and next to it", items)
+    }
+
+    private fun openPicture(from: View) {
+        val cur = video.resizeMode
+        fun mode(m: Int, label: String, detail: String) = Item(label, detail, cur == m) {
+            video.resizeMode = m
+            prefs.edit().putInt("resize", m).apply()
+        }
+        openPanel(from, "Picture", "The video always plays at the file's own resolution", listOf(
+            mode(AspectRatioFrameLayout.RESIZE_MODE_FIT, "Original", "Whole picture, original shape (recommended)"),
+            mode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, "Fill screen", "No black bars; crops the edges"),
+            mode(AspectRatioFrameLayout.RESIZE_MODE_FILL, "Stretch", "Fills the screen; changes the shape"),
+        ))
+    }
+
+    private fun openSpeed(from: View) {
+        val p = player ?: return
+        val cur = p.playbackParameters.speed
+        openPanel(from, "Speed", "For this video", listOf(0.75f, 1f, 1.25f, 1.5f).map { s ->
+            Item(if (s == 1f) "Normal" else "${s}×", null, abs(cur - s) < 0.01f) { p.setPlaybackSpeed(s) }
+        })
+    }
+
+    private fun toggleInfo() {
+        info.visibility = if (info.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        info.text = infoText()
+    }
+
+    private fun infoText(): String {
+        val p = player ?: return ""
+        val v = p.videoFormat
+        val a = p.audioFormat
+        val sb = StringBuilder("VIDEO\n")
+        if (v != null) {
+            val depth = v.colorInfo?.lumaBitdepth?.takeIf { it > 0 }
+            val hdr = when {
+                v.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION -> "Dolby Vision"
+                v.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084 -> "HDR10"
+                v.colorInfo?.colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG"
+                else -> "SDR"
+            }
+            sb.append("${v.width} × ${v.height}  ·  ${codecName(v)}${depth?.let { " $it-bit" } ?: ""}")
+            if (v.frameRate > 0) sb.append("  ·  " + "%.3f".format(Locale.US, v.frameRate).trimEnd('0').trimEnd('.') + " fps")
+            sb.append("  ·  $hdr\n")
+            sb.append("Decoder: ${videoDecoder.ifBlank { "…" }}${if (hardware(videoDecoder)) " (hardware)" else ""}\n")
+            sb.append("Shown at the file's own resolution on the TV's video layer\n")
+        } else sb.append("…\n")
+        sb.append("\nAUDIO\n")
+        if (a != null) {
+            sb.append(listOfNotNull(langName(a.language), codecName(a), channels(a.channelCount),
+                a.sampleRate.takeIf { it > 0 }?.let { "${it / 1000} kHz" }).joinToString("  ·  ") + "\n")
+            sb.append("Decoder: ${audioDecoder.ifBlank { "…" }}\n")
+        } else sb.append("…\n")
+        val f = File(path)
+        sb.append("\nFILE\n${f.name}\n${fmtBytes(f.length())}  ·  speed ${p.playbackParameters.speed}×")
+        return sb.toString()
+    }
+
+    private fun hardware(name: String) =
+        name.isNotBlank() && !name.startsWith("c2.android") && !name.startsWith("OMX.google") && !name.contains("ffmpeg", true)
+
+    private fun langName(code: String?): String {
+        if (code.isNullOrBlank() || code == "und") return "Unknown language"
+        return Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH).ifBlank { code }
+    }
+
+    private fun channels(n: Int): String? = when (n) {
+        Format.NO_VALUE, 0 -> null
+        1 -> "Mono"
+        2 -> "Stereo"
+        6 -> "5.1"
+        8 -> "7.1"
+        else -> "$n ch"
+    }
+
+    private fun codecName(f: Format): String? {
+        val m = f.sampleMimeType ?: return null
+        val real = if (m == MimeTypes.APPLICATION_MEDIA3_CUES) (f.codecs ?: m) else m
+        return when (real) {
+            MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+            MimeTypes.AUDIO_E_AC3 -> "Dolby Digital Plus"
+            MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Atmos"
+            MimeTypes.AUDIO_TRUEHD -> "Dolby TrueHD"
+            MimeTypes.AUDIO_DTS -> "DTS"
+            MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+            MimeTypes.AUDIO_DTS_EXPRESS -> "DTS Express"
+            MimeTypes.AUDIO_AAC -> "AAC"
+            MimeTypes.AUDIO_OPUS -> "Opus"
+            MimeTypes.AUDIO_FLAC -> "FLAC"
+            MimeTypes.AUDIO_MPEG -> "MP3"
+            MimeTypes.AUDIO_VORBIS -> "Vorbis"
+            MimeTypes.AUDIO_RAW -> "PCM"
+            MimeTypes.VIDEO_H265 -> "HEVC"
+            MimeTypes.VIDEO_H264 -> "H.264"
+            MimeTypes.VIDEO_AV1 -> "AV1"
+            MimeTypes.VIDEO_VP9 -> "VP9"
+            MimeTypes.VIDEO_DOLBY_VISION -> "Dolby Vision"
+            MimeTypes.VIDEO_MPEG2 -> "MPEG-2"
+            MimeTypes.APPLICATION_SUBRIP -> "SRT"
+            MimeTypes.TEXT_SSA -> "ASS"
+            MimeTypes.TEXT_VTT -> "WebVTT"
+            MimeTypes.APPLICATION_PGS -> "PGS (picture)"
+            MimeTypes.APPLICATION_VOBSUB -> "VobSub (picture)"
+            MimeTypes.APPLICATION_TX3G -> "MP4 text"
+            else -> real.substringAfter('/').uppercase()
+        }
+    }
+
+    private fun styleSubtitles() {
+        val scale = SUB_SIZES[prefs.getInt("subSize", 1).coerceIn(0, 2)]
+        val (edge, box) = when (prefs.getInt("subLook", 0)) {
+            1 -> CaptionStyleCompat.EDGE_TYPE_OUTLINE to Color.TRANSPARENT
+            2 -> CaptionStyleCompat.EDGE_TYPE_NONE to 0xB3000000.toInt()
+            else -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW to Color.TRANSPARENT
+        }
+        subs.apply {
+            setApplyEmbeddedStyles(false)
+            setApplyEmbeddedFontSizes(false)
+            setStyle(CaptionStyleCompat(0xFFF8F8F2.toInt(), box, Color.TRANSPARENT, edge, 0xE6000000.toInt(), subtitleFont()))
+            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
+            setBottomPaddingFraction(if (controls.visibility == View.VISIBLE) 0.30f else 0.08f)
+        }
+    }
+
+    /** Aurora's Manrope at semi-bold; Arabic falls back to the system Arabic font. */
+    private var subFont: Typeface? = null
+    private fun subtitleFont(): Typeface = subFont ?: runCatching {
+        val f = File(cacheDir, "manrope.ttf")
+        if (!f.exists()) resources.openRawResource(R.font.manrope).use { input -> f.outputStream().use { input.copyTo(it) } }
+        Typeface.Builder(f).setFontVariationSettings("'wght' 760").setFallback("sans-serif").build()
+    }.getOrDefault(Typeface.create("sans-serif-medium", Typeface.NORMAL)).also { subFont = it }
+
+    /** Subtitles written in ALL CAPS (common in English SDH files) become normal sentence case. */
+    private fun tidy(c: androidx.media3.common.text.Cue): androidx.media3.common.text.Cue {
+        val t = c.text?.toString() ?: return c
+        val letters = t.filter { it.isLetter() }
+        if (letters.length < 4 || letters.any { it.isLowerCase() } || letters.none { it in 'A'..'Z' }) return c
+        val sb = StringBuilder(t.lowercase())
+        var start = true
+        for (i in sb.indices) {
+            val ch = sb[i]
+            if (ch.isLetter()) {
+                if (start) { sb.setCharAt(i, ch.uppercaseChar()); start = false }
+            } else if (ch == '.' || ch == '!' || ch == '?' || ch == '\n' || ch == '-' || ch == '♪') start = true
+        }
+        // "i", "i'm", "i'll"... stay capital
+        val fixed = Regex("""(?<![\p{L}'])i(?=$|[\s,.!?'’])""").replace(sb.toString(), "I")
+        return c.buildUpon().setText(fixed).build()
+    }
+
+    // ---------- keys ----------
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        val code = e.keyCode
+        val down = e.action == KeyEvent.ACTION_DOWN
+        // media keys work in every state
+        when (code) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if (down) togglePlay(); return true }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> { if (down) { player?.play(); updatePlayButton() }; return true }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (down) { player?.pause(); updatePlayButton() }; return true }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) seekBy(30_000); return true }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) seekBy(-30_000); return true }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> { if (down) playNext(); return true }
+            KeyEvent.KEYCODE_INFO -> { if (down) { setControls(true); toggleInfo() }; return true }
+        }
+        if (swallowUp && !down) { swallowUp = false; return true }
+        if (panel.visibility == View.VISIBLE) {
+            if (code == KeyEvent.KEYCODE_BACK) { if (down) closePanel(); return true }
+            return super.dispatchKeyEvent(e)
+        }
+        if (controls.visibility == View.VISIBLE) {
+            if (code == KeyEvent.KEYCODE_BACK) { if (down) setControls(false); return true }
+            bumpHide()
+            return super.dispatchKeyEvent(e)
+        }
+        // controls hidden: the remote drives playback directly
+        if (!down) return super.dispatchKeyEvent(e)
+        val step = when { e.repeatCount < 4 -> 10_000L; e.repeatCount < 12 -> 30_000L; else -> 60_000L }
+        return when (code) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(-step); true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { seekBy(step); true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                swallowUp = true
+                when {
+                    resumeOffer > 0 && osd.tag == "resume" && osd.visibility == View.VISIBLE -> {
+                        player?.seekTo(resumeOffer)
+                        osd("Continuing from ${fmt(resumeOffer)}", 1500)
+                        // some files lose their sound after this jump on this TV; a quick pause and play restarts it
+                        handler.postDelayed({ player?.let { if (it.playWhenReady) { it.pause(); it.play() } } }, 700)
+                        resumeOffer = 0L
+                    }
+                    upNext && osd.visibility == View.VISIBLE -> playNext()
+                    else -> togglePlay()
+                }
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { swallowUp = true; setControls(true); true }
+            KeyEvent.KEYCODE_BACK -> { swallowUp = true; finish(); true }
+            else -> super.dispatchKeyEvent(e)
+        }
+    }
+
+    // ---------- episodes, progress ----------
+
+    private fun playNext() {
+        val n = queue.firstOrNull() ?: return
+        val p = player
+        val nearEnd = p != null && p.duration > 0 && p.currentPosition > p.duration * 0.9
+        save(finished = nearEnd)
+        queue.removeAt(0)
+        load(n, resumeAt(this, n))
+        setControls(false)
+    }
+
+    private fun onEnded() {
+        save(finished = true)
+        val next = queue.removeFirstOrNull()
+        if (next != null) load(next, resumeAt(this, next)) else finish()
+    }
+
+    private fun save(finished: Boolean = false) {
+        val p = player ?: return
+        val dur = p.duration
+        if (dur <= 0 || dur == C.TIME_UNSET) return
+        val pos = p.currentPosition
+        val credits = dur > 10 * 60_000 && (dur - pos <= minOf(5 * 60_000L, (dur * 0.12).toLong()) || pos >= dur * 0.93)
+        Progress.set(this, path, if (finished || credits) dur else pos, dur)
+    }
+
+    private fun fmt(ms: Long): String {
+        val s = (ms / 1000).coerceAtLeast(0)
+        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+    }
+
+    /** A small rolling log at /sdcard/Aurora/player.log, readable over adb. */
+    private fun diag(line: String) {
+        runCatching {
+            val f = File(File(Environment.getExternalStorageDirectory(), "Aurora").apply { mkdirs() }, "player.log")
+            if (f.length() > 64_000) f.delete()
+            f.appendText(SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) + " " + line + "\n")
+        }
+    }
+
+    private var loadedAt = 0L
+    private var ready = false
+    private var droppedTotal = 0
+    /** a slow file: say so, rather than a black screen that looks stuck */
+    private val showOpening = Runnable { if (!ready && osd.tag != "resume") { osd("Opening…", 30_000); osd.tag = "opening" } }
+
+    override fun onStart() {
+        super.onStart()
+        handler.postDelayed(saver, 5000)
+    }
+
+    override fun onStop() {
+        save()
+        handler.removeCallbacks(saver)
+        player?.pause()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        player?.release()
+        player = null
+        super.onDestroy()
+    }
+}

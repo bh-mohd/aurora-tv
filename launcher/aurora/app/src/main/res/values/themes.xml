@@ -1,0 +1,16 @@
+<resources>
+    <style name="Theme.Aurora" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorAccent">#FFFFFF</item>
+        <item name="android:fontFamily">@font/manrope</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:windowDisablePreview">false</item>
+    </style>
+    <style name="Theme.Aurora.Player" parent="Theme.Aurora">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+    <style name="Theme.Aurora.Overlay" parent="Theme.Aurora">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+</resources>

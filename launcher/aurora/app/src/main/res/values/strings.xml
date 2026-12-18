@@ -1,0 +1,4 @@
+<resources>
+    <string name="key_service_label">Aurora remote buttons</string>
+    <string name="key_service_desc">Makes the remote\'s gear, YouTube and Netflix buttons open Settings, YouTube and Prime Video. It reads no screen content.</string>
+</resources>

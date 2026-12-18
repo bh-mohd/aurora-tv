@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="208dp" android:layout_height="117dp" android:layout_marginEnd="13dp"
+    android:background="@drawable/card_shape" android:foreground="@drawable/focus_ring"
+    android:focusable="true" android:clickable="true">
+    <ImageView android:id="@+id/img" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="centerCrop" android:importantForAccessibility="no" />
+    <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/card_fade" />
+    <TextView android:id="@+id/corner" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="top|end" android:layout_margin="7dp" android:background="@drawable/glass_chip_dark"
+        android:paddingStart="7dp" android:paddingEnd="7dp" android:paddingTop="3dp" android:paddingBottom="3dp"
+        android:textSize="7.5sp" android:fontVariationSettings="'wght' 700" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom"
+        android:layout_marginStart="10dp" android:layout_marginEnd="10dp" android:layout_marginBottom="11dp" android:orientation="vertical">
+        <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textSize="11.5sp" android:fontVariationSettings="'wght' 700" android:singleLine="true" android:ellipsize="end" />
+        <TextView android:id="@+id/sub" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textSize="8.5sp" android:textColor="@color/text_dim" android:fontVariationSettings="'wght' 600"
+            android:singleLine="true" android:ellipsize="end" />
+    </LinearLayout>
+    <ProgressBar android:id="@+id/prog" style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent" android:layout_height="3dp" android:layout_gravity="bottom"
+        android:minHeight="3dp" android:maxHeight="3dp" android:max="1000" android:progressDrawable="@drawable/progress_line" />
+    <View android:id="@+id/sheen" android:layout_width="70dp" android:layout_height="match_parent"
+        android:background="@drawable/sheen" android:rotation="12" android:scaleY="1.4" android:visibility="invisible" />
+</FrameLayout>

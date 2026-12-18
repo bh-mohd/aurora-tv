@@ -1,0 +1,17 @@
+# private or bulky: the TV backup (app copies, settings), reference downloads, TV screenshots
+backup/
+ref/
+*.png
+!launcher/aurora/app/src/**/*.png
+*.apk
+*.zip
+# build output and machine-specific files
+.gradle/
+.kotlin/
+build/
+local.properties
+*.iml
+.idea/
+
+# this TV's address, used by the scripts
+tv-address.txt

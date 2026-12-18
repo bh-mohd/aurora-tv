@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mockup A2 · Aurora Glass</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#000;overflow:hidden;font-family:Manrope,"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;color:#fff}
+#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;overflow:hidden;background:#05060c}
+img{display:block}
+
+/* backdrop */
+.bg{position:absolute;inset:0;opacity:0;transition:opacity 1.2s ease}
+.bg.on{opacity:1}
+.bg .kb{position:absolute;inset:-40px;animation:kb 30s ease-in-out infinite alternate}
+.bg svg,.bg img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+@keyframes kb{from{transform:scale(1.03)}to{transform:scale(1.12) translate(-26px,-10px)}}
+.wash{position:absolute;inset:0;background-color:#ff7a59;opacity:.32;transition:background-color 1.2s;mix-blend-mode:soft-light;
+  -webkit-mask:radial-gradient(1400px 900px at 0% 100%,#000,transparent 70%);mask:radial-gradient(1400px 900px at 0% 100%,#000,transparent 70%)}
+.shade{position:absolute;inset:0;background:
+  linear-gradient(90deg,rgba(5,6,12,.96) 0%,rgba(5,6,12,.78) 30%,rgba(5,6,12,.25) 62%,rgba(5,6,12,.1) 80%,rgba(5,6,12,.45) 100%),
+  linear-gradient(0deg,rgba(5,6,12,1) 0%,rgba(5,6,12,.82) 36%,rgba(5,6,12,0) 62%),
+  linear-gradient(180deg,rgba(5,6,12,.55) 0%,rgba(5,6,12,0) 18%)}
+
+/* liquid glass */
+.glass{position:relative;isolation:isolate;
+  background:linear-gradient(135deg,rgba(255,255,255,.16),rgba(255,255,255,.05) 50%,rgba(255,255,255,.1));
+  -webkit-backdrop-filter:blur(28px) saturate(200%);backdrop-filter:blur(28px) saturate(200%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 0 rgba(255,255,255,.1),inset 0 0 24px rgba(255,255,255,.05),0 20px 50px rgba(0,0,0,.4)}
+.glass::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;pointer-events:none;
+  background:linear-gradient(140deg,rgba(255,255,255,.85),rgba(255,255,255,.12) 30%,rgba(255,255,255,0) 55%,rgba(255,255,255,.45));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+
+/* top right */
+.status{position:absolute;right:96px;top:44px;display:flex;gap:14px;z-index:5;align-items:center}
+.ib{width:58px;height:58px;padding:0;justify-content:center;cursor:pointer;transition:transform .3s cubic-bezier(.2,.8,.2,1),background .25s,color .25s}
+.ib svg{width:26px;height:26px}
+.ib.focus{background:#fff;color:#0a0c18;transform:scale(1.1)}
+.iblabel{position:absolute;right:96px;top:116px;z-index:5;font-size:18px;font-weight:700;letter-spacing:2px;text-transform:uppercase;opacity:0;transition:opacity .3s}
+.iblabel.show{opacity:.8}
+.chip{border-radius:999px;padding:12px 22px;font-size:19px;font-weight:600;display:flex;gap:10px;align-items:center}
+.chip .led{width:9px;height:9px;border-radius:50%;background:#7dffb2;box-shadow:0 0 12px #7dffb2}
+.chip b{font-size:24px;font-weight:700}
+.chip small{font-size:17px;opacity:.7;font-weight:600}
+
+/* hero */
+.hero{position:absolute;left:96px;top:128px;width:1000px;z-index:4;transform-origin:0 0;transition:transform .5s cubic-bezier(.2,.8,.2,1)}
+.hero.compact{transform:translateY(-12px) scale(.64)}
+.hero.compact .syn,.hero.compact .btns{opacity:0}
+.tags{display:flex;gap:10px;flex-wrap:wrap}
+.tag{border-radius:999px;padding:8px 16px;font-size:17px;font-weight:700;letter-spacing:.5px}
+.tag.src{display:flex;gap:8px;align-items:center}
+.tag.src i{width:8px;height:8px;border-radius:50%;background:#7dffb2;box-shadow:0 0 10px #7dffb2}
+.title{font-size:116px;font-weight:800;line-height:.98;letter-spacing:-3.5px;margin:22px 0 14px;text-shadow:0 6px 40px rgba(0,0,0,.45)}
+.meta{font-size:24px;font-weight:600;opacity:.88;display:flex;gap:14px;align-items:center}
+.meta .sep{width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.6}
+.syn{font-size:24px;line-height:1.5;opacity:.78;margin-top:14px;max-width:780px;transition:opacity .3s}
+.btns{display:flex;gap:16px;margin-top:30px;align-items:center;transition:opacity .3s}
+.btn{border-radius:999px;padding:18px 34px;font-size:23px;font-weight:700;display:flex;align-items:center;gap:14px}
+.btn.primary{background:#fff;color:#0a0c18;box-shadow:0 12px 34px rgba(0,0,0,.35)}
+.btn.primary .pb{width:110px;height:6px;border-radius:6px;background:rgba(10,12,24,.18);overflow:hidden}
+.btn.primary .pb i{display:block;height:100%;background:#0a0c18}
+.btn.round{width:66px;height:66px;padding:0;justify-content:center}
+
+/* rows */
+#rows{position:absolute;left:0;right:0;top:330px;z-index:5;transform:translateY(280px);transition:transform .55s cubic-bezier(.2,.8,.2,1)}
+.row{margin-bottom:34px;transition:opacity .35s}
+.row.gone{opacity:0}
+.row h3{font-size:27px;font-weight:700;margin:0 0 2px 96px;display:flex;gap:16px;align-items:baseline;letter-spacing:-.3px}
+.row h3 small{font-size:18px;opacity:.55;font-weight:600}
+.track{display:flex;gap:26px;padding:20px 96px 26px;transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+.card{flex:none;position:relative;border-radius:20px;overflow:hidden;cursor:pointer;background:#111;
+  transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .35s;box-shadow:0 14px 34px rgba(0,0,0,.5)}
+.card>svg,.card>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.card .fade{position:absolute;inset:0;background:linear-gradient(0deg,rgba(0,0,0,.85),rgba(0,0,0,0) 55%)}
+.land{width:416px;height:234px}
+.port{width:216px;height:324px}
+.card .lt{position:absolute;left:20px;right:20px;bottom:22px}
+.card .lt b{display:block;font-size:23px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .lt span{font-size:17px;opacity:.8;font-weight:600}
+.card .prog{position:absolute;left:0;right:0;bottom:0;height:6px;background:rgba(255,255,255,.2)}
+.card .prog i{display:block;height:100%;background:#fff}
+.card .corner{position:absolute;top:14px;right:14px;border-radius:999px;padding:6px 13px;font-size:15px;font-weight:700}
+.card .pt{position:absolute;left:14px;right:14px;bottom:16px;font-size:21px;font-weight:800;line-height:1.1;letter-spacing:-.3px;text-shadow:0 2px 12px rgba(0,0,0,.7)}
+.card .pt small{display:block;font-size:14px;font-weight:600;opacity:.75;margin-top:4px;letter-spacing:.3px}
+.card .new{position:absolute;top:12px;left:12px;border-radius:999px;padding:6px 12px;font-size:13px;font-weight:800;letter-spacing:1.5px}
+.card.focus{transform:scale(1.09);z-index:3;box-shadow:0 0 0 3px #fff,0 0 0 9px rgba(255,255,255,.12),0 0 60px var(--glow,rgba(140,170,255,.5)),0 30px 60px rgba(0,0,0,.6)}
+.card.focus::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.28) 47%,transparent 60%);transform:translateX(-130%);animation:sheen 1.2s ease .08s forwards}
+@keyframes sheen{to{transform:translateX(130%)}}
+.app{width:500px;height:210px;border-radius:30px;display:flex;align-items:center;gap:26px;padding:0 40px;background:none}
+.app .ic{width:110px;height:78px;border-radius:22px;display:grid;place-items:center;flex:none;box-shadow:inset 0 2px 2px rgba(255,255,255,.45),0 10px 24px rgba(0,0,0,.35)}
+.app .nm{font-size:36px;font-weight:800;letter-spacing:-.5px}
+.app .nm small{display:block;font-size:18px;font-weight:600;opacity:.65;letter-spacing:0;margin-top:4px}
+.app.yt{background:linear-gradient(135deg,rgba(255,40,40,.32),rgba(255,255,255,.05) 60%)}
+.app.pv{background:linear-gradient(135deg,rgba(30,150,255,.34),rgba(255,255,255,.05) 60%)}
+.yt .ic{background:linear-gradient(180deg,#ff4d4d,#e00000)}
+.pv .ic{background:linear-gradient(180deg,#3fb0ff,#0a7ae0);font-size:28px;font-weight:800;letter-spacing:-1px}
+
+.hint{position:absolute;left:50%;transform:translateX(-50%);bottom:18px;z-index:9;font-size:15px;opacity:.45}
+.toast{position:absolute;left:50%;top:56px;transform:translate(-50%,-30px);z-index:10;border-radius:22px;padding:18px 32px;font-size:22px;font-weight:600;opacity:0;transition:.35s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="bg" id="bg0"><div class="kb"></div></div><div class="bg" id="bg1"><div class="kb"></div></div>
+  <div class="wash" id="wash"></div><div class="shade"></div>
+
+  <div class="status">
+    <div class="chip glass"><span class="led"></span>SSD <small id="ssd"></small></div>
+    <div class="chip glass"><b id="time">23:58</b><small id="date">Wed 16 Dec</small></div>
+  </div>
+
+  <div class="hero" id="hero">
+    <div class="tags" id="tags"></div>
+    <div class="title" id="ht"></div>
+    <div class="meta" id="hm"></div>
+    <div class="syn" id="hs"></div>
+    <div class="btns">
+      <div class="btn primary" id="hb"></div>
+      <div class="btn glass" id="hb2">Start over</div>
+      <div class="btn glass round" title="Details"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></div>
+    </div>
+  </div>
+
+  <div id="rows"></div>
+  <div class="hint">Mockup A2 · Aurora Glass · photos are sample stock images · arrow keys + Enter</div>
+  <div class="toast glass" id="toast"></div>
+</div>
+
+<script>
+const PALS=[["#ff7a59","#3b0d3a","#ffd29a"],["#1fd1f9","#0b1a4a","#b621fe"],["#f9d423","#3a1c71","#ff4e50"],["#43e97b","#06283d","#38f9d7"],
+ ["#ff9a9e","#2b1055","#fecfef"],["#f6d365","#1d2b64","#fda085"],["#a18cd1","#16121f","#fbc2eb"],["#ff512f","#16222a","#dd2476"],
+ ["#00c6ff","#1a1a2e","#0072ff"],["#e0c3fc","#2c3e50","#8ec5fc"],["#fc466b","#0f0c29","#3f5efb"],["#c6ea8d","#1e3c2f","#fe90af"]];
+const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;");
+function rng(seed){let s=(seed*7919+17)%2147483647||1;return()=>(s=s*16807%2147483647)/2147483647}
+let UID=0;
+/* Offline fallback art (shown only if a sample photo fails to load) */
+function art(seed,W,H){
+  const r=rng(seed+3),[a,b,c]=PALS[seed%PALS.length],id="p"+(UID++),t=seed%6,m=Math.min(W,H);let g="";
+  const defs=`<defs><linearGradient id="${id}b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${b}"/><stop offset="1" stop-color="#050510"/></linearGradient>
+   <radialGradient id="${id}s"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${a}"/></radialGradient></defs>`;
+  if(t%3===0){const cx=W*(.3+.4*r()),cy=H*.42,rr=m*(.28+.12*r());g+=`<circle cx="${cx}" cy="${cy}" r="${rr}" fill="url(#${id}s)"/><rect x="0" y="${cy+rr*.6}" width="${W}" height="${H}" fill="${b}"/>`}
+  else if(t%3===1){g+=`<circle cx="${W*.72}" cy="${H*.24}" r="${m*.09}" fill="${c}"/>`;
+    for(let k=0;k<3;k++){let p=`0,${H}`;const base=H*(.55+k*.12);for(let x=0;x<=W+1;x+=W/6)p+=` ${x},${base-r()*H*.18}`;p+=` ${W},${H}`;g+=`<polygon points="${p}" fill="${k===2?"#05050f":a}" opacity="${.35+k*.3}"/>`}}
+  else{for(let k=0;k<5;k++){const y0=H*(.32+k*.13),amp=m*(.04+r()*.05);let d=`M0,${y0}`;for(let x=0,i=0;x<W;x+=W/8,i++)d+=` Q${x+W/16},${y0+(i%2?amp:-amp)} ${x+W/8},${y0}`;g+=`<path d="${d} L${W},${H} L0,${H} Z" fill="${k%2?a:c}" opacity="${.25+k*.15}"/>`}}
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">${defs}<rect width="${W}" height="${H}" fill="url(#${id}b)"/>${g}</svg>`;
+}
+
+/* Your SSD library (sample, invented titles) */
+const LIB=[
+ ["Ember Coast","Film","2h 04m · Drama","A lighthouse keeper's daughter returns to the burning coast she fled ten years ago."],
+ ["Low Tide Kings","Series","Season 2 · Crime","Two brothers run the only harbour bar left in a town the sea is slowly taking back."],
+ ["The Quiet Orbit","Film","1h 52m · Sci-fi","The last engineer on a silent space station starts hearing a radio show from 1963."],
+ ["Paper Moons","Film","1h 41m · Romance","A forger of old maps falls for the archivist hired to expose her."],
+ ["Northbound","Series","Season 1 · Thriller","A night train, nine strangers and a ticket that should not exist."],
+ ["Glasshouse","Series","Season 3 · Drama","Three generations of florists and one greenhouse full of secrets."],
+ ["Midnight Radio","Film","1h 58m · Mystery","Every caller to a late-night show describes a crime before it happens."],
+ ["Cinder Season","Film","2h 11m · Adventure","Smoke jumpers race a wildfire across a valley with no way out."],
+ ["Hollow Pines","Series","Season 1 · Horror","A forest town where the trees remember everyone who left."],
+ ["Velvet Hours","Film","1h 47m · Music","A jazz pianist gets one last night to finish the song she never wrote."],
+ ["Neon Monsoon","Film","2h 02m · Action","A courier crosses a flooded megacity with a package that keeps ticking."],
+ ["Desert Choir","Film","1h 39m · Documentary","Singers from six villages meet in the dunes for one night a year."],
+ ["Kite Weather","Series","Season 2 · Comedy","A failing kite shop, a windy town and a family that never agrees."],
+ ["Iron Bloom","Film","2h 15m · Sci-fi","Robots tending the last garden on Earth find a seed that should not grow."],
+ ["Salt & Static","Series","Season 1 · Drama","A pirate radio crew broadcasting from an abandoned sea fort."],
+ ["The Last Lighthouse","Film","1h 55m · Drama","Two keepers, one island and a storm that lasts a whole winter."],
+ ["Atlas of Small Things","Series","Season 1 · Documentary","Tiny worlds filmed up close: moss, ants, frost and rain."],
+ ["Wolf Hour","Film","1h 44m · Thriller","A night nurse has until dawn to prove a patient is not who he says."],
+ ["Satellite Hearts","Series","Season 2 · Romance","Two astronomers on opposite sides of the world share one telescope."],
+ ["Copper Rain","Film","1h 50m · Western","A mining town, a drought and a stranger who brings the rain."],
+ ["Orchard Road","Film","1h 36m · Family","A summer of apple picking that changes a family for good."],
+ ["Blue Hour Club","Series","Season 1 · Mystery","Retired detectives meet at dawn to solve the cases no one closed."],
+ ["Thunder Garden","Film","2h 07m · Fantasy","A gardener discovers her plants can call storms."],
+ ["Lantern Street","Series","Season 4 · Drama","Life on one street of night markets, told one stall at a time."]
+];
+const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,"-");
+const year=i=>2014+(i*7)%11;
+const media=(i,k,w,h)=>art(i+(k==="b"?100:k==="s"?50:0),w,h)+`<img src="https://picsum.photos/seed/${slug(LIB[i][0])}-${k}/${w}/${h}" alt="" loading="lazy" onerror="this.remove()">`;
+const CW=[[1,"S2 · E5","23 min left",.64],[0,"","1h 08m left",.42],[4,"S1 · E3","9 min left",.86],[5,"S3 · E1","38 min left",.18],[2,"","52 min left",.55],[12,"S2 · E8","14 min left",.7]];
+const NEW=[[13,"TODAY"],[6,"TODAY"],[17,"NEW"],[8,"NEW"],[19,"NEW"],[21,"NEW"],[22,"NEW"],[9,"NEW"]];
+const MOV=LIB.map((x,i)=>i).filter(i=>LIB[i][1]==="Film");
+const SHO=LIB.map((x,i)=>i).filter(i=>LIB[i][1]==="Series");
+const $=s=>document.querySelector(s),stage=$("#stage");
+
+const rowsEl=$("#rows"),R=[null];
+function row(title,small,items,data){const r=document.createElement("div");r.className="row";r.innerHTML=`<h3>${title}<small>${small}</small></h3><div class="track"></div>`;
+  const tr=r.querySelector(".track");items.forEach(e=>tr.appendChild(e));rowsEl.appendChild(r);R.push({el:r,items,data,c:0,shift:0})}
+const el=(cls,html,glow)=>{const d=document.createElement("div");d.className="card "+cls;d.innerHTML=html;if(glow)d.style.setProperty("--glow",glow+"99");return d};
+row("Continue watching","on your SSD",CW.map(([i,ep,left,p])=>el("land",media(i,"s",640,360)+`<div class="fade"></div><div class="corner glass">${left}</div>
+  <div class="lt"><b>${esc(LIB[i][0])}</b><span>${ep||LIB[i][2].split(" · ")[1]}</span></div><div class="prog"><i style="width:${p*100}%"></i></div>`,PALS[i%12][0])),
+  CW.map(([i,ep,left,p])=>({i,ep,left,p,resume:true})));
+const poster=(i,extra="")=>el("port",media(i,"p",300,450)+`<div class="fade"></div>${extra}<div class="pt">${esc(LIB[i][0])}<small>${year(i)} · ${LIB[i][2].split(" · ")[1]}</small></div>`,PALS[i%12][0]);
+row("Just added","copied from your PC",NEW.map(([i,t])=>poster(i,`<div class="new glass">${t}</div>`)),NEW.map(([i,t])=>({i,added:t})));
+row("Your apps","",[["yt","YouTube",'<svg width="36" height="36" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="#fff"/></svg>',"#ff2a2a"],["pv","Prime Video","pv","#1a98ff"]].map(([k,n,ic,c])=>
+  el("app glass "+k,`<div class="ic">${ic}</div><div class="nm">${n}<small>Open app</small></div>`,c)),[{app:"YouTube",c:"#ff2a2a"},{app:"Prime Video",c:"#1a98ff"}]);
+row("Movies","on your SSD",MOV.map(i=>poster(i)),MOV.map(i=>({i})));
+row("Shows","on your SSD",SHO.map(i=>poster(i)),SHO.map(i=>({i})));
+$("#ssd").textContent=`${LIB.length} titles · 1.2 TB free`;
+
+// hero + backdrop
+let flip=0,lastBg=-1;
+function setBg(i){if(i===lastBg)return;lastBg=i;const n=$("#bg"+(flip^1)),o=$("#bg"+flip);
+  n.querySelector(".kb").innerHTML=media(i,"b",1600,900);n.classList.add("on");o.classList.remove("on");flip^=1}
+function hero(d){
+  if(d.app){$("#tags").innerHTML=`<div class="tag glass">App</div>`;$("#ht").textContent=d.app;$("#hm").innerHTML="Opens the app";$("#hs").textContent="";
+    $("#hb").innerHTML="▶&nbsp; Open";$("#hb2").style.display="none";$("#wash").style.backgroundColor=d.c;return}
+  const L=LIB[d.i],[len,genre]=L[2].split(" · ");$("#hb2").style.display="";
+  $("#tags").innerHTML=`<div class="tag src glass"><i></i>On your SSD</div><div class="tag glass">${L[1]==="Series"?"TV series":"Film"}</div>`+(d.i%3===0?`<div class="tag glass">4K</div>`:"")+(d.added?`<div class="tag glass">Added ${d.added==="TODAY"?"today":"this week"}</div>`:"");
+  $("#ht").textContent=L[0];
+  $("#hm").innerHTML=[year(d.i),len,genre].concat(d.ep?[d.ep]:[]).map(esc).join('<span class="sep"></span>');
+  $("#hs").textContent=L[3];
+  $("#hb").innerHTML=d.resume?`▶&nbsp; Resume <span class="pb"><i style="width:${d.p*100}%"></i></span><small style="font-size:18px;opacity:.7">${d.left}</small>`:(L[1]==="Series"?"▶&nbsp; Play S1 · E1":"▶&nbsp; Play");
+  $("#hb2").textContent=d.resume?"Start over":"Trailer";
+  $("#wash").style.backgroundColor=PALS[d.i%12][0];setBg(d.i)}
+
+// focus + navigation
+let cur=1;
+function focus(){
+  document.querySelectorAll(".focus").forEach(e=>e.classList.remove("focus"));
+  const r=R[cur];r.items[r.c].classList.add("focus");
+  const it=r.items[r.c],left=it.offsetLeft,w=it.offsetWidth,vw=1920-96;
+  if(left+w-r.shift>vw)r.shift=left+w-vw;if(left-r.shift<96)r.shift=Math.max(0,left-96);
+  r.el.querySelector(".track").style.transform=`translateX(${-r.shift}px)`;
+  const deep=cur>1;rowsEl.style.transform=`translateY(${deep?-r.el.offsetTop:280}px)`;
+  R.slice(1).forEach((x,k)=>x.el.classList.toggle("gone",k+1<cur));
+  $("#hero").classList.toggle("compact",deep);hero(r.data[r.c])}
+function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("show"),1800)}
+function enter(){const r=R[cur];const d=r.data[r.c];
+  if(d.app){toast("Opens "+d.app);return}toast(`${d.resume?"Resumes":"Plays"} “${LIB[d.i][0]}” from your SSD`)}
+addEventListener("keydown",e=>{const r=R[cur],k=e.key;
+  if(k==="Enter"){enter();return}
+  if(k==="ArrowRight")r.c=Math.min(r.c+1,r.items.length-1);
+  else if(k==="ArrowLeft")r.c=Math.max(r.c-1,0);
+  else if(k==="ArrowDown")cur=Math.min(cur+1,R.length-1);
+  else if(k==="ArrowUp")cur=Math.max(cur-1,1);else return;
+  e.preventDefault();focus()});
+R.forEach((r,ri)=>r&&r.items.forEach((x,ci)=>{x.addEventListener("mouseenter",()=>{cur=ri;r.c=ci;focus()});x.addEventListener("click",enter)}));
+function fit(){const s=Math.min(innerWidth/1920,innerHeight/1080);stage.style.transform=`translate(-50%,-50%) scale(${s})`}
+function tick(){const d=new Date();$("#time").textContent=d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hour12:false});
+  $("#date").textContent=d.toLocaleDateString([],{weekday:"short",day:"numeric",month:"short"})}
+addEventListener("resize",fit);fit();tick();setInterval(tick,30000);focus();
+</script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+# TCL G07 (Google TV 11)
+# Based on cleanyourtv examples/tcl-g07-google-tv/debloat.txt, owner's choices 2026-12-16.
+# Disabled with: pm disable-user --user 0 <package>   (never uninstalled)
+# Undo everything: restore.ps1
+# Kept on purpose: Prime Video, Google TV launcher (launcherx), setupwraith, dreamx (ambient screensaver),
+# com.tcl.tv, com.tcl.tvinput, com.tcl.suspension and the rest of the reference DO NOT DISABLE block.
+
+# Batch 1: telemetry, ads, promos
+com.tcl.ttvs                               # TCL analytics + firmware updater (owner chose off)
+com.tcl.guard
+com.tcl.useragreement
+com.google.android.feedback
+com.google.android.partnersetup
+com.google.android.onetimeinitializer
+com.tcl.waterfall.overseas
+com.tcl.dashboard
+com.tcl.partnercustomizer
+com.tcl.messagebox
+com.tcl.tv.tclhome_passive
+com.tcl.usercenter
+com.tcl.esticker
+com.tcl.hotelmenu
+android.autoinstalls.config.google.gtvpai
+
+# Batch 2: features and preloads not used
+com.tcl.channelplus                        # TCL Live channels
+com.tcl.MultiScreenInteraction_TV          # MagiConnect
+com.tcl.miracast
+com.google.android.katniss                 # voice / Assistant
+com.tcl.assistant
+com.google.android.tv.assistant
+com.tcl.t_solo
+com.tcl.android.webview
+com.google.android.syncadapters.calendar
+com.google.android.youtube.tvmusic
+com.google.android.play.games
+com.google.android.videos
+com.tcl.ui_mediaCenter
+com.tcl.gallery

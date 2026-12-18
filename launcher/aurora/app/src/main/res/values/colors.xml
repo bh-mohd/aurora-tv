@@ -1,0 +1,8 @@
+<resources>
+    <color name="bg">#05060C</color>
+    <color name="text">#FFFFFF</color>
+    <color name="text_dim">#C7FFFFFF</color>
+    <color name="text_faint">#8CFFFFFF</color>
+    <color name="ink">#0A0C18</color>
+    <color name="led">#7DFFB2</color>
+</resources>

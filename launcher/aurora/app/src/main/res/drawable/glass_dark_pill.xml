@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- glass over video: video can't be blurred on this TV, so a deeper frosted tint keeps it readable -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="rectangle"><corners android:radius="100dp" />
+        <gradient android:angle="315" android:startColor="#B31A1D2B" android:centerColor="#990A0C18" android:endColor="#A6161926" />
+        <stroke android:width="1dp" android:color="#59FFFFFF" /></shape></item>
+    <item android:gravity="top" android:height="1dp" android:left="12dp" android:right="12dp" android:top="1dp">
+        <shape android:shape="rectangle"><solid android:color="#80FFFFFF" /></shape></item>
+</layer-list>

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aurora screensaver: backdrop cross-fade, title logo, glass label, big thin clock -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:background="#05060C">
+    <ImageView android:id="@+id/a" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="centerCrop" android:alpha="0" android:importantForAccessibility="no" />
+    <ImageView android:id="@+id/b" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="centerCrop" android:alpha="0" android:importantForAccessibility="no" />
+
+    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="top|end" android:layout_marginTop="40dp" android:layout_marginEnd="52dp"
+        android:gravity="end" android:orientation="vertical">
+        <TextClock android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:format24Hour="HH:mm" android:format12Hour="HH:mm" android:fontFamily="@font/manrope"
+            android:textSize="64sp" android:fontVariationSettings="'wght' 200" android:letterSpacing="-0.03"
+            android:textColor="#F2FFFFFF" android:shadowColor="#80000000" android:shadowRadius="24" />
+        <TextClock android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:format24Hour="EEEE d MMMM" android:format12Hour="EEEE d MMMM" android:fontFamily="@font/manrope"
+            android:textSize="13sp" android:fontVariationSettings="'wght' 600" android:textColor="#C2FFFFFF"
+            android:shadowColor="#80000000" android:shadowRadius="16" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/info" android:layout_width="560dp" android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start" android:layout_marginStart="52dp" android:layout_marginBottom="52dp"
+        android:alpha="0" android:orientation="vertical">
+        <TextView android:id="@+id/tag" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:paddingStart="10dp" android:paddingEnd="10dp" android:paddingTop="4dp" android:paddingBottom="4dp"
+            android:fontFamily="@font/manrope" android:textSize="9.5sp" android:fontVariationSettings="'wght' 700" android:textColor="#FFFFFF" />
+        <FrameLayout android:layout_width="match_parent" android:layout_height="84dp" android:layout_marginTop="10dp">
+            <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="match_parent"
+                android:fontFamily="@font/manrope" android:textSize="52sp" android:fontVariationSettings="'wght' 800"
+                android:letterSpacing="-0.03" android:maxLines="1" android:gravity="center_vertical|start" android:textColor="#FFFFFF"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="26sp" android:autoSizeMaxTextSize="52sp"
+                android:shadowColor="#73000000" android:shadowRadius="20" />
+            <ImageView android:id="@+id/logo" android:layout_width="wrap_content" android:layout_height="match_parent"
+                android:maxWidth="420dp" android:adjustViewBounds="true" android:scaleType="fitStart"
+                android:layout_gravity="start|center_vertical" android:visibility="gone" android:importantForAccessibility="no" />
+        </FrameLayout>
+        <TextView android:id="@+id/meta" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:fontFamily="@font/manrope" android:textSize="12.5sp"
+            android:fontVariationSettings="'wght' 600" android:textColor="#C7FFFFFF" />
+    </LinearLayout>
+
+    <TextView android:id="@+id/source" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end" android:layout_marginEnd="52dp" android:layout_marginBottom="52dp"
+        android:fontFamily="@font/manrope" android:textSize="9sp" android:fontVariationSettings="'wght' 600" android:textColor="#80FFFFFF" />
+</FrameLayout>

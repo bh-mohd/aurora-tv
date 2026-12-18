@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:background="#B305060C">
+    <LinearLayout android:layout_width="460dp" android:layout_height="wrap_content" android:layout_gravity="center"
+        android:background="@drawable/glass_dark_card" android:gravity="center_horizontal" android:orientation="vertical"
+        android:paddingStart="28dp" android:paddingEnd="28dp" android:paddingTop="26dp" android:paddingBottom="24dp">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Pair with To TV"
+            android:textSize="18sp" android:fontVariationSettings="'wght' 800" />
+        <TextView android:id="@+id/code" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="14dp" android:textSize="54sp" android:letterSpacing="0.12"
+            android:fontVariationSettings="'wght' 300" />
+        <TextView android:id="@+id/left" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="10dp" android:textSize="10.5sp" android:textColor="@color/text_dim"
+            android:fontVariationSettings="'wght' 600" android:gravity="center" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="14dp"
+            android:text="This card closes by itself" android:textSize="9sp" android:textColor="@color/text_faint" android:fontVariationSettings="'wght' 600" />
+    </LinearLayout>
+</FrameLayout>
