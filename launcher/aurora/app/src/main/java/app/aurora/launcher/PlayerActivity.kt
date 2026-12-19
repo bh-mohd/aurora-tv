@@ -283,7 +283,7 @@ class PlayerActivity : ComponentActivity() {
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT).clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                 // the subtitles we'll want are on from the first frame: switching to a file that is still being read can
                 // trip the player (pickSubtitles below makes the final choice, once the tracks are known)
-                .setPreferredTextLanguages(*listOfNotNull(prefs.getString("sub:$titleKey", null)?.takeIf { prefs.getBoolean("ownSub:$titleKey", false) && it.length < 4 && it != "off" },
+                .setPreferredTextLanguages(*listOfNotNull(prefs.getString("sub:$titleKey", null)?.takeIf { prefs.getBoolean("ownSub:$titleKey", false) && it.length < 4 && it != "off" && !it.startsWith("n:") },
                     "ar", Locale.getDefault().language, "en").distinct().toTypedArray())
                 .setPreferredAudioLanguages(*audio.filterNotNull().distinct().toTypedArray())
                 .build()
@@ -356,6 +356,8 @@ class PlayerActivity : ComponentActivity() {
             val label = f.label ?: ""
             val file = label.startsWith("from file")
             if (choice == "file" && file) return -1
+            // a subtitle without a language is remembered by its number
+            if (choice?.startsWith("n:") == true && noLanguage(f) && "n:${subNumber(tracks.groups, g)}" == choice) return -1
             val i = wanted.indexOf(f.language?.take(2)?.lowercase()).let { if (it >= 0) it else wanted.size }
             val forced = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 || label.contains("forced", true) || label.contains("signs", true)
             // a file you put next to the video beats a track inside it that is in none of the wanted languages
@@ -391,6 +393,12 @@ class PlayerActivity : ComponentActivity() {
         subs.alpha = 1f
         android.view.Choreographer.getInstance().removeFrameCallback(eachFrame)
     }
+
+    private fun noLanguage(f: Format) = f.language.isNullOrBlank() || f.language == C.LANGUAGE_UNDETERMINED
+
+    /** 1 for the first subtitle inside the film, 2 for the second...; 0 for a file next to it. */
+    private fun subNumber(groups: List<Tracks.Group>, g: Tracks.Group): Int =
+        groups.filter { it.type == C.TRACK_TYPE_TEXT && it.getTrackFormat(0).label?.startsWith("from file") != true }.indexOf(g) + 1
 
     private fun selectText(g: Tracks.Group, track: Int) {
         val p = player ?: return
@@ -638,13 +646,15 @@ class PlayerActivity : ComponentActivity() {
                 val forced = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0
                 val detail = listOfNotNull(codecName(f), f.label?.takeIf { it.isNotBlank() }, if (forced) "forced (signs only)" else null,
                     if (!ok) "can't show on this TV" else null).joinToString("  ·  ")
-                items += Item(langName(f.language), detail, g.isTrackSelected(i)) {
+                val number = subNumber(groups, g)
+                val name = if (noLanguage(f) && number > 0) "Subtitle $number" else langName(f.language)
+                items += Item(name, if (noLanguage(f) && number > 0) "the file doesn't say the language  ·  $detail" else detail, g.isTrackSelected(i)) {
                     if (ok) {
                         selectText(g, i)
                         val e = prefs.edit().putBoolean("subOff", false).putBoolean("ownSub:$titleKey", true)
-                        f.language?.let { e.putString("subLang", it) }
-                        // a file whose language is unknown is remembered as "the file"
-                        (f.language ?: if (f.label?.startsWith("from file") == true) "file" else null)?.let { e.putString("sub:$titleKey", it) }
+                        if (!noLanguage(f)) e.putString("subLang", f.language)
+                        // without a language: remembered as "the file", or by its number inside the film
+                        e.putString("sub:$titleKey", if (!noLanguage(f)) f.language else if (number == 0) "file" else "n:$number")
                         e.apply()
                     }
                 }
