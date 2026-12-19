@@ -32,6 +32,7 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -170,6 +171,10 @@ class MainActivity : ComponentActivity(), CardListener {
                 else -> "${lib.count} titles · ${fmtBytes(lib.freeBytes)} free"
             }
             show(lib)
+            // aspect ratios are read ahead, so the tag is there as soon as you reach a title
+            if (lib != null) launch(Dispatchers.IO) {
+                for (f in lib.movies.map { it.file } + lib.shows.map { nextUp(this@MainActivity, it).file }) { if (!isActive) break; Shape.read(this@MainActivity, f) }
+            }
             if (lib != null && Art.enabled(this@MainActivity)) {
                 credit.visibility = View.VISIBLE
                 val changed = withContext(Dispatchers.IO) { Art.fetch(this@MainActivity, lib) }
@@ -325,6 +330,14 @@ class MainActivity : ComponentActivity(), CardListener {
         addTag("On your SSD", led = true)
         addTag(if (show != null) "TV series" else "Film")
         if (movie?.uhd == true || show?.uhd == true) addTag("4K")
+        // the picture's shape, from the file itself (for a show: the episode that is next)
+        (card.episode ?: show?.let { nextUp(this, it) })?.file.let { it ?: movie?.file }?.let { f ->
+            val shape = Shape.known(this, f)
+            if (shape == null) lifecycleScope.launch {
+                withContext(Dispatchers.IO) { Shape.read(this@MainActivity, f) }
+                if (lastHeroCard === card) hero(card)
+            } else if (shape.isNotEmpty()) addTag(shape)
+        }
         card.badge?.let { addTag(if (it == "TODAY") "Added today" else "New") }
 
         setTitle(show?.title ?: movie?.title ?: card.title, art?.logo, card.id)

@@ -653,7 +653,7 @@ class PlayerActivity : ComponentActivity() {
                 v.colorInfo?.colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG"
                 else -> "SDR"
             }
-            sb.append("${v.width} × ${v.height}  ·  ${codecName(v)}${depth?.let { " $it-bit" } ?: ""}")
+            sb.append("${v.width} × ${v.height}  ·  ${Shape.label(v.width * v.pixelWidthHeightRatio / v.height.coerceAtLeast(1))}  ·  ${codecName(v)}${depth?.let { " $it-bit" } ?: ""}")
             if (v.frameRate > 0) sb.append("  ·  " + "%.3f".format(Locale.US, v.frameRate).trimEnd('0').trimEnd('.') + " fps")
             sb.append("  ·  $hdr\n")
             sb.append("Decoder: ${videoDecoder.ifBlank { "…" }}${if (hardware(videoDecoder)) " (hardware)" else ""}\n")
