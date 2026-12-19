@@ -4,6 +4,8 @@
 #   films     ->  Movies/<Title (Year)>/<file>
 # Subtitles go along (next to the video or in a Subs folder). Files already on the SSD are skipped.
 # Pausing, closing or a dropped connection keeps what arrived: sending the file again continues from there.
+# The window stays open afterwards; dropping more on the desktop icon adds to the same window.
+# The "SSD files" tab shows what is on the SSD, with rename and delete (inside Movies only).
 # The first time, the TV shows a 6-digit code to pair this PC.
 param([switch]$DryRun, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Paths)
 
@@ -13,7 +15,7 @@ $SubExt = 'srt', 'ass', 'ssa', 'vtt'
 [Net.ServicePointManager]::Expect100Continue = $false
 
 # ---------- settings (where the TV is, this PC's pairing key, options) ----------
-$cfgDir = Join-Path $env:APPDATA 'ToTV'
+$cfgDir = if ($env:TOTV_HOME) { $env:TOTV_HOME } else { Join-Path $env:APPDATA 'ToTV' }   # TOTV_HOME: separate settings, for testing
 $cfgFile = Join-Path $cfgDir 'config.json'
 # no address built in: the TV is found on the home network the first time and remembered
 $cfg = @{ host = ''; port = 8090; token = ''; recycle = $false }
@@ -89,19 +91,28 @@ function Api([string]$method, [string]$path, $body = $null, [int]$timeout = 8000
 }
 function Enc([string]$p) { return [Uri]::EscapeDataString($p) }
 
-# Finds Aurora: the saved address first, then asks the whole home network ("AURORA?" on UDP 8091)
-function Find-Tv {
-    if ($cfg.host) { try { if ((Api 'GET' '/hello' $null 2500).Json.app -eq 'Aurora') { return $true } } catch { } }
+# Finds Aurora: the saved address first, then asks the whole home network ("AURORA?" on UDP 8091). Gives its address.
+$FindScript = {
+    param([string]$tv, [int]$port)
+    if ($tv) {
+        try {
+            $r = [Net.HttpWebRequest]::Create("http://${tv}:$port/hello"); $r.Timeout = 3000; $r.KeepAlive = $false
+            $resp = $r.GetResponse(); $t = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd(); $resp.Close()
+            if (($t | ConvertFrom-Json).app -eq 'Aurora') { return $tv }
+        } catch { }
+    }
+    if ($tv -like '127.*') { return '' }   # testing on this PC only
     $udp = New-Object Net.Sockets.UdpClient; $udp.EnableBroadcast = $true; $udp.Client.ReceiveTimeout = 2000
     try {
         $msg = [Text.Encoding]::ASCII.GetBytes('AURORA?')
         [void]$udp.Send($msg, $msg.Length, (New-Object Net.IPEndPoint([Net.IPAddress]::Broadcast, 8091)))
         $ep = New-Object Net.IPEndPoint([Net.IPAddress]::Any, 0)
         [void]$udp.Receive([ref]$ep)
-        $cfg.host = $ep.Address.ToString(); Save-Config
-        return $true
-    } catch { return $false } finally { $udp.Close() }
+        return $ep.Address.ToString()
+    } catch { return '' } finally { $udp.Close() }
 }
+function Use-Tv([string]$tv) { if ($tv -and $tv -ne $cfg.host) { $cfg.host = $tv; Save-Config }; return [bool]$tv }
+function Find-Tv { return (Use-Tv (& $FindScript $cfg.host $cfg.port)) }
 function Remote-List([string]$dir) { $r = Api 'GET' ('/list?dir=' + (Enc $dir)); if ($r.Code -ne 200) { return @() }; return @($r.Json.dirs) }
 # size of the finished file (-1 if none), of an unfinished copy (-1 if none), and free space on the SSD
 function Remote-Stat([string]$p) {
@@ -196,6 +207,19 @@ if ($DryRun) {
     }
     exit
 }
+
+# ---------- one window: a second start hands its files to the one already open ----------
+$inbox = Join-Path $cfgDir 'inbox'
+New-Item -ItemType Directory -Force $inbox | Out-Null
+$only = New-Object Threading.Mutex($false, $(if ($env:TOTV_HOME) { 'Local\ToTV-test' } else { 'Local\ToTV' }))
+$isFirst = try { $only.WaitOne(0) } catch [Threading.AbandonedMutexException] { $true }
+if (-not $isFirst) {
+    $id = [guid]::NewGuid().ToString('N')
+    [IO.File]::WriteAllLines((Join-Path $inbox "$id.tmp"), [string[]]@($Paths | Where-Object { $_ }))
+    Rename-Item -LiteralPath (Join-Path $inbox "$id.tmp") "$id.txt"
+    exit
+}
+Get-ChildItem -LiteralPath $inbox -File | Where-Object { $_.LastWriteTime -lt (Get-Date).AddSeconds(-30) } | Remove-Item -Force -ErrorAction SilentlyContinue
 
 # ---------- sending, in the background so the window stays smooth ----------
 # Asks the TV how much of the file it already has and continues from there. A dropped connection is
@@ -336,32 +360,49 @@ Add-Type -Namespace ToTV -Name Native -MemberDefinition @'
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
+    <Style x:Key="Tab" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="#C7FFFFFF"/><Setter Property="FontSize" Value="13"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+        <Border x:Name="b" CornerRadius="11" Background="Transparent" Padding="14,5"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="White"/></Trigger>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="Background" Value="#F2FFFFFF"/><Setter Property="Foreground" Value="#FF16161A"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="FileItem" TargetType="ListBoxItem">
+      <Setter Property="Foreground" Value="White"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+        <Border x:Name="b" CornerRadius="10" Background="Transparent" Padding="10,7" Margin="0,0,6,2"><ContentPresenter/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#14FFFFFF"/></Trigger>
+          <Trigger Property="IsSelected" Value="True"><Setter TargetName="b" Property="Background" Value="#33FFFFFF"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="8"/><Setter Property="MinWidth" Value="8"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+        <Grid Background="Transparent"><Track x:Name="PART_Track" IsDirectionReversed="True"><Track.Thumb><Thumb><Thumb.Template>
+          <ControlTemplate TargetType="Thumb"><Border CornerRadius="3" Margin="1" Background="#4DFFFFFF"/></ControlTemplate>
+        </Thumb.Template></Thumb></Track.Thumb></Track></Grid>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
   </Window.Resources>
   <Grid>
     <!-- a light neutral tint over Windows 11's own Mica material -->
     <Border Background="#40000000"/>
 
     <Grid Margin="26,18,26,20">
-      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
-      <Grid Grid.Row="0" MinHeight="58">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <StackPanel VerticalAlignment="Bottom">
-          <TextBlock Text="To TV" FontSize="22" FontWeight="Bold"/>
-          <DockPanel Margin="1,1,0,0">
-            <Ellipse x:Name="Led" Width="7" Height="7" Fill="#80FFFFFF" VerticalAlignment="Center"/>
-            <TextBlock x:Name="Sub" Text="Looking for Aurora on your TV…" FontSize="12" Foreground="#C7FFFFFF" Margin="7,0,12,0" TextTrimming="CharacterEllipsis"/>
-          </DockPanel>
-        </StackPanel>
-        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
-          <Button x:Name="AddFilesBtn" AutomationProperties.Name="Add files" Style="{StaticResource GlassButton}" ToolTip="Choose videos to send">
-            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE710;" FontFamily="{StaticResource Icons}" FontSize="12" VerticalAlignment="Center"/><TextBlock Text="Files" Margin="7,0,0,0"/></StackPanel>
-          </Button>
-          <Button x:Name="AddFolderBtn" AutomationProperties.Name="Add folder" Style="{StaticResource GlassButton}" Margin="8,0,0,0" ToolTip="Send a whole folder (a season, a film with its subtitles)">
-            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8F4;" FontFamily="{StaticResource Icons}" FontSize="13" VerticalAlignment="Center"/><TextBlock Text="Folder" Margin="7,0,0,0"/></StackPanel>
-          </Button>
-        </StackPanel>
-      </Grid>
+      <StackPanel Grid.Row="0">
+        <TextBlock Text="To TV" FontSize="22" FontWeight="Bold"/>
+        <DockPanel Margin="1,1,0,0">
+          <Ellipse x:Name="Led" Width="7" Height="7" Fill="#80FFFFFF" VerticalAlignment="Center"/>
+          <TextBlock x:Name="Sub" Text="Looking for Aurora on your TV…" FontSize="12" Foreground="#C7FFFFFF" Margin="7,0,12,0" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+      </StackPanel>
 
       <Border x:Name="PairPanel" Grid.Row="1" Margin="0,16,0,0" CornerRadius="18" Background="{StaticResource Glass}" BorderBrush="{StaticResource Rim}" BorderThickness="1" Padding="18,14" Visibility="Collapsed">
         <Grid>
@@ -378,7 +419,48 @@ Add-Type -Namespace ToTV -Name Native -MemberDefinition @'
         </Grid>
       </Border>
 
-      <Border Grid.Row="2" Margin="0,16,0,14" CornerRadius="20" Background="{StaticResource Glass}" BorderBrush="{StaticResource Rim}" BorderThickness="1">
+      <Grid Grid.Row="2" Margin="0,14,0,0">
+        <Border HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="14" Background="{StaticResource Glass}" BorderBrush="{StaticResource Rim}" BorderThickness="1" Padding="3">
+          <StackPanel Orientation="Horizontal">
+            <RadioButton x:Name="SendTab" Style="{StaticResource Tab}" Content="Send" IsChecked="True"/>
+            <RadioButton x:Name="SsdTab" Style="{StaticResource Tab}" Content="SSD files"/>
+          </StackPanel>
+        </Border>
+        <StackPanel x:Name="SendTools" Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button x:Name="AddFilesBtn" AutomationProperties.Name="Add files" Style="{StaticResource GlassButton}" ToolTip="Choose videos to send">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE710;" FontFamily="{StaticResource Icons}" FontSize="12" VerticalAlignment="Center"/><TextBlock Text="Files" Margin="7,0,0,0"/></StackPanel>
+          </Button>
+          <Button x:Name="AddFolderBtn" AutomationProperties.Name="Add folder" Style="{StaticResource GlassButton}" Margin="8,0,0,0" ToolTip="Send a whole folder (a season, a film with its subtitles)">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8F4;" FontFamily="{StaticResource Icons}" FontSize="13" VerticalAlignment="Center"/><TextBlock Text="Folder" Margin="7,0,0,0"/></StackPanel>
+          </Button>
+        </StackPanel>
+        <StackPanel x:Name="SsdTools" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="Collapsed">
+          <Button x:Name="RenameBtn" AutomationProperties.Name="Rename" Style="{StaticResource GlassButton}" IsEnabled="False" ToolTip="Rename (F2)">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8AC;" FontFamily="{StaticResource Icons}" FontSize="13" VerticalAlignment="Center"/><TextBlock Text="Rename" Margin="7,0,0,0"/></StackPanel>
+          </Button>
+          <Button x:Name="DeleteBtn" AutomationProperties.Name="Delete" Style="{StaticResource GlassButton}" IsEnabled="False" Margin="8,0,0,0" ToolTip="Delete from the SSD (Del)">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74D;" FontFamily="{StaticResource Icons}" FontSize="13" VerticalAlignment="Center"/><TextBlock Text="Delete" Margin="7,0,0,0"/></StackPanel>
+          </Button>
+          <Button x:Name="RefreshBtn" AutomationProperties.Name="Refresh" Style="{StaticResource GlassButton}" Margin="8,0,0,0" Padding="11,7" ToolTip="Refresh (F5)">
+            <TextBlock Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="13"/>
+          </Button>
+        </StackPanel>
+      </Grid>
+
+      <Border x:Name="SsdView" Grid.Row="3" Margin="0,12,0,14" CornerRadius="20" Background="{StaticResource Glass}" BorderBrush="{StaticResource Rim}" BorderThickness="1" Visibility="Collapsed">
+        <Grid Margin="12,10,8,10">
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <DockPanel Margin="0,0,0,6">
+            <Button x:Name="UpBtn" AutomationProperties.Name="Up one folder" Style="{StaticResource IconButton}" ToolTip="Up one folder (Backspace)"><TextBlock Text="&#xE74A;" FontFamily="{StaticResource Icons}" FontSize="13"/></Button>
+            <WrapPanel x:Name="Crumbs" VerticalAlignment="Center" Margin="4,0,0,0"/>
+          </DockPanel>
+          <ListBox x:Name="Files" Grid.Row="1" AutomationProperties.Name="Files on the SSD" Background="Transparent" BorderThickness="0" SelectionMode="Extended" ItemContainerStyle="{StaticResource FileItem}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+          <TextBlock x:Name="FilesEmpty" Grid.Row="1" FontSize="13" Foreground="#99FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" IsHitTestVisible="False"/>
+          <TextBlock x:Name="SsdNote" Grid.Row="2" FontSize="12" Foreground="#99FFFFFF" Margin="10,6,0,0" TextWrapping="Wrap"/>
+        </Grid>
+      </Border>
+
+      <Border x:Name="SendView" Grid.Row="3" Margin="0,12,0,14" CornerRadius="20" Background="{StaticResource Glass}" BorderBrush="{StaticResource Rim}" BorderThickness="1">
         <Grid>
           <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="12"><StackPanel x:Name="Rows"/></ScrollViewer>
           <Grid x:Name="DropHint" Margin="18" IsHitTestVisible="False">
@@ -392,7 +474,7 @@ Add-Type -Namespace ToTV -Name Native -MemberDefinition @'
         </Grid>
       </Border>
 
-      <StackPanel Grid.Row="3">
+      <StackPanel x:Name="Bottom" Grid.Row="4">
         <Grid Height="6">
           <Grid.ColumnDefinitions><ColumnDefinition x:Name="DoneCol" Width="0*"/><ColumnDefinition x:Name="LeftCol" Width="1*"/></Grid.ColumnDefinitions>
           <Border Grid.ColumnSpan="2" CornerRadius="3" Background="#26FFFFFF"/>
@@ -408,19 +490,40 @@ Add-Type -Namespace ToTV -Name Native -MemberDefinition @'
             <Button x:Name="PauseBtn" AutomationProperties.Name="Pause or resume" Style="{StaticResource GlassButton}" Visibility="Collapsed">
               <StackPanel Orientation="Horizontal"><TextBlock x:Name="PauseIcon" Text="&#xE769;" FontFamily="{StaticResource Icons}" FontSize="12" VerticalAlignment="Center"/><TextBlock x:Name="PauseText" Text="Pause" Margin="7,0,0,0"/></StackPanel>
             </Button>
-            <Button x:Name="CancelBtn" AutomationProperties.Name="Cancel all" Style="{StaticResource GlassButton}" Margin="8,0,0,0" Visibility="Collapsed" ToolTip="Stop and remove everything that has not finished">
-              <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE711;" FontFamily="{StaticResource Icons}" FontSize="11" VerticalAlignment="Center"/><TextBlock Text="Cancel all" Margin="7,0,0,0"/></StackPanel>
+            <Button x:Name="CancelBtn" AutomationProperties.Name="Cancel all" Style="{StaticResource GlassButton}" Margin="8,0,0,0" Visibility="Collapsed">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE711;" FontFamily="{StaticResource Icons}" FontSize="11" VerticalAlignment="Center"/><TextBlock x:Name="CancelText" Text="Cancel all" Margin="7,0,0,0"/></StackPanel>
             </Button>
           </StackPanel>
         </Grid>
       </StackPanel>
     </Grid>
+
+    <!-- questions: rename, delete -->
+    <Border x:Name="Ask" Background="#99000000" Visibility="Collapsed">
+      <Border Width="440" HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="18" Background="#FF26262B" BorderBrush="#33FFFFFF" BorderThickness="1" Padding="22,20">
+        <StackPanel>
+          <TextBlock x:Name="AskTitle" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <TextBlock x:Name="AskText" FontSize="12.5" Foreground="#C7FFFFFF" TextWrapping="Wrap" Margin="0,6,0,0"/>
+          <Border x:Name="AskInput" CornerRadius="10" Background="#26000000" BorderBrush="#4DFFFFFF" BorderThickness="1" Padding="10,7" Margin="0,12,0,0">
+            <DockPanel>
+              <TextBlock x:Name="AskExt" DockPanel.Dock="Right" FontSize="14" Foreground="#80FFFFFF" VerticalAlignment="Center"/>
+              <TextBox x:Name="AskBox" AutomationProperties.Name="New name" FontSize="14" Background="Transparent" Foreground="White" BorderThickness="0" CaretBrush="White" MaxLength="180"/>
+            </DockPanel>
+          </Border>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+            <Button x:Name="AskNo" AutomationProperties.Name="Keep" Style="{StaticResource GlassButton}" Content="Cancel"/>
+            <Button x:Name="AskYes" AutomationProperties.Name="Confirm" Style="{StaticResource GlassButton}" Margin="8,0,0,0"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
   </Grid>
 </Window>
 '@
 $win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 $ui = @{}
-foreach ($n in 'Led', 'Sub', 'AddFilesBtn', 'AddFolderBtn', 'PairPanel', 'CodeBox', 'PairBtn', 'Rows', 'DropHint', 'DoneCol', 'LeftCol', 'TotalFill', 'Status', 'RecycleBox', 'PauseBtn', 'PauseIcon', 'PauseText', 'CancelBtn') { $ui[$n] = $win.FindName($n) }
+foreach ($n in 'Led', 'Sub', 'SendTab', 'SsdTab', 'SendTools', 'SsdTools', 'SendView', 'SsdView', 'RenameBtn', 'DeleteBtn', 'RefreshBtn', 'UpBtn', 'Crumbs', 'Files', 'FilesEmpty', 'SsdNote', 'Bottom', 'CancelText',
+    'Ask', 'AskTitle', 'AskText', 'AskInput', 'AskExt', 'AskBox', 'AskNo', 'AskYes', 'AddFilesBtn', 'AddFolderBtn', 'PairPanel', 'CodeBox', 'PairBtn', 'Rows', 'DropHint', 'DoneCol', 'LeftCol', 'TotalFill', 'Status', 'RecycleBox', 'PauseBtn', 'PauseIcon', 'PauseText', 'CancelBtn') { $ui[$n] = $win.FindName($n) }
 $ico = Join-Path $PSScriptRoot 'ToTV.ico'; if (Test-Path $ico) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create((New-Object Uri $ico)) }
 $ui.RecycleBox.IsChecked = [bool]$cfg.recycle
 
@@ -449,7 +552,7 @@ function New-Row($job) {
     $card.Background = Brush '#1AFFFFFF'; $card.BorderBrush = Brush '#33FFFFFF'; $card.BorderThickness = 1
     $g = New-Object Windows.Controls.Grid
     foreach ($w in 'Auto', '*', 'Auto', 'Auto') { $c = New-Object Windows.Controls.ColumnDefinition; $c.Width = (New-Object Windows.GridLengthConverter).ConvertFromString($w); $g.ColumnDefinitions.Add($c) }
-    $icon = New-Object Windows.Controls.TextBlock; $icon.FontFamily = $iconFont; $icon.FontSize = 14; $icon.Width = 30; $icon.VerticalAlignment = 'Center'; $icon.Foreground = $dim; $icon.Text = $G.Wait
+    $icon = New-Object Windows.Controls.TextBlock; $icon.FontFamily = $iconFont; $icon.FontSize = 14; $icon.Width = 30; $icon.VerticalAlignment = 'Center'; $icon.Foreground = $dim; $icon.Text = Glyph 'E823'
     $sp = New-Object Windows.Controls.StackPanel; [Windows.Controls.Grid]::SetColumn($sp, 1)
     $t = New-Object Windows.Controls.TextBlock; $t.Text = (Describe $job.Info); $t.FontSize = 14; $t.FontWeight = 'SemiBold'; $t.TextTrimming = 'CharacterEllipsis'; $t.ToolTip = $job.File.FullName
     $d = New-Object Windows.Controls.TextBlock; $d.FontSize = 11.5; $d.Foreground = $dim; $d.TextTrimming = 'CharacterEllipsis'; $d.Margin = '0,1,0,0'
@@ -463,7 +566,7 @@ function New-Row($job) {
     [void]$sp.Children.Add($t); [void]$sp.Children.Add($d); [void]$sp.Children.Add($bar)
     $pct = New-Object Windows.Controls.TextBlock; $pct.FontSize = 12.5; $pct.FontWeight = 'SemiBold'; $pct.VerticalAlignment = 'Center'; $pct.Margin = '12,0,4,0'; [Windows.Controls.Grid]::SetColumn($pct, 2)
     $x = New-Object Windows.Controls.Button; $x.Style = $win.FindResource('IconButton'); $x.VerticalAlignment = 'Center'; [Windows.Controls.Grid]::SetColumn($x, 3)
-    $xt = New-Object Windows.Controls.TextBlock; $xt.Text = $G.X; $xt.FontFamily = $iconFont; $xt.FontSize = 10; $x.Content = $xt
+    $xt = New-Object Windows.Controls.TextBlock; $xt.Text = Glyph 'E711'; $xt.FontFamily = $iconFont; $xt.FontSize = 10; $x.Content = $xt
     $x.ToolTip = 'Remove from the list'; $x.Tag = $job; [Windows.Automation.AutomationProperties]::SetName($x, 'Remove')
     $x.Add_Click({ Remove-QueueItem $this.Tag })
     [void]$g.Children.Add($icon); [void]$g.Children.Add($sp); [void]$g.Children.Add($pct); [void]$g.Children.Add($x)
@@ -479,12 +582,14 @@ function Set-Progress($row, [double]$f) {
 function Set-Icon($row, [string]$glyph, $brush) { $row.Icon.Text = $glyph; $row.Icon.Foreground = $brush }
 
 # ---------- the list of files ----------
-# each job: File, Info, Row, State (waiting / sending / done / skipped / failed), Dir, Rel, Sent
+# each job: File, Info, Row, State (waiting / sending / done / skipped / failed), Dir, Rel, Sent, Old (finished in an earlier round)
 $jobs = New-Object System.Collections.ArrayList
 $state = @{ phase = 'connect'; existing = @(); cur = $null; up = $null; paused = $false; free = -1L
-            moved = 0L; samples = (New-Object System.Collections.Queue); closing = $false; rescanned = $false; awake = $false }
+            moved = 0L; samples = (New-Object System.Collections.Queue); rescanned = $false; awake = $false; finding = $false; nextFind = [DateTime]::MinValue; refresh = $false }
 
 function Add-Files([string[]]$items) {
+    # a new round: files finished before stay in the list but no longer count in the totals
+    if ($state.phase -eq 'done' -and -not (Pending)) { foreach ($j in $jobs) { $j.Old = $true } }
     $have = @{}; foreach ($j in $jobs) { if ($j.State -ne 'done' -and $j.State -ne 'skipped') { $have[$j.File.FullName] = 1 } }
     foreach ($f in (Collect $items)) {
         if ($have.ContainsKey($f.FullName)) { continue }
@@ -494,7 +599,7 @@ function Add-Files([string[]]$items) {
         [void]$jobs.Add($job)
     }
     $ui.DropHint.Visibility = if ($jobs.Count) { 'Collapsed' } else { 'Visible' }
-    if ($state.phase -eq 'done' -and (Pending)) { $state.phase = 'work'; $state.rescanned = $false; $state.closing = $false }
+    if ($state.phase -eq 'done' -and (Pending)) { $state.phase = 'work'; $state.rescanned = $false }
 }
 function Pending { return [bool]($jobs | Where-Object { $_.State -eq 'waiting' -or $_.State -eq 'sending' }) }
 
@@ -530,6 +635,8 @@ function Show-Connected {
 }
 
 function Start-Next {
+    if (-not (Pending)) { return }
+    if ($state.refresh) { $state.existing = @(Remote-List 'Movies'); $state.refresh = $false }   # folders were renamed or deleted
     foreach ($job in @($jobs)) {
         if ($job.State -ne 'waiting') { continue }
         if (-not $job.Rel) {
@@ -539,7 +646,7 @@ function Start-Next {
         $st = Remote-Stat $job.Rel
         if ($st.Free -ge 0) { $state.free = $st.Free; Show-Connected }
         if ($st.Size -eq $job.File.Length) {
-            $job.State = 'skipped'; Set-Icon $job.Row $G.Ok $dim; $job.Row.Detail.Text = 'already on the SSD'; Set-Progress $job.Row 1; $job.Row.X.Visibility = 'Collapsed'
+            $job.State = 'skipped'; Set-Icon $job.Row $G.Ok $dim; $job.Row.Detail.Text = 'already on the SSD'; Set-Progress $job.Row 1
             Recycle-Sent $job
             continue
         }
@@ -577,7 +684,7 @@ function Finish-Current {
         'ok' {
             $subs = @(Subtitles $job.File); $subFail = 0
             foreach ($s in $subs) { try { Put-Small $s.File.FullName "$($job.Dir)/$($s.Name)" } catch { $subFail++ } }
-            $job.State = 'done'; Set-Icon $job.Row $G.Ok $green; Set-Progress $job.Row 1; $job.Row.X.Visibility = 'Collapsed'
+            $job.State = 'done'; Set-Icon $job.Row $G.Ok $green; Set-Progress $job.Row 1
             $job.Row.Detail.Text = $job.Dir + $(if ($subs.Count) { "   ·   with $($subs.Count) subtitle" + $(if ($subs.Count -gt 1) { 's' }) }) + $(if ($subFail) { " ($subFail did not send)" })
             Recycle-Sent $job $subs
         }
@@ -613,22 +720,280 @@ function Keep-Awake([bool]$on) {
     [void][ToTV.Native]::SetThreadExecutionState($(if ($on) { [uint32]2147483649 } else { [uint32]2147483648 }))
 }
 
+# ---------- background calls: run off the window's thread, then hand the answer to a small piece of code ----------
+$pool = [RunspaceFactory]::CreateRunspacePool(1, 3); $pool.Open()
+$calls = New-Object System.Collections.ArrayList
+$CallScript = {
+    param($base, $token, [string]$method, [string]$path, [string]$json)
+    $ans = @{ Code = 0; Json = $null; Error = '' }
+    try {
+        $r = [Net.HttpWebRequest]::Create("$base$path"); $r.Method = $method; $r.KeepAlive = $false; $r.Headers.Add('X-Aurora-Token', $token)
+        $r.Timeout = if ($method -eq 'GET') { 15000 } else { 180000 }   # deleting a big folder can take a while
+        if ($method -ne 'GET') {
+            $b = [Text.Encoding]::UTF8.GetBytes($json); $r.ContentType = 'application/json'; $r.ContentLength = $b.Length
+            $o = $r.GetRequestStream(); $o.Write($b, 0, $b.Length); $o.Close()
+        }
+        try { $resp = $r.GetResponse() } catch [Net.WebException] { $resp = $_.Exception.Response; if (-not $resp) { throw } }
+        $ans.Code = [int]$resp.StatusCode
+        $ans.Json = (New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd() | ConvertFrom-Json; $resp.Close()
+    } catch { $ans.Error = $_.Exception.Message }
+    return $ans
+}
+function Start-Work($script, [object[]]$arguments, $then, $ctx) {
+    $ps = [PowerShell]::Create(); $ps.RunspacePool = $pool; [void]$ps.AddScript($script)
+    foreach ($a in $arguments) { [void]$ps.AddArgument($a) }
+    [void]$calls.Add(@{ PS = $ps; H = $ps.BeginInvoke(); Then = $then; Ctx = $ctx })
+}
+function Ask-Tv([string]$method, [string]$path, $body, $then, $ctx) {
+    $json = if ($null -ne $body) { $body | ConvertTo-Json -Compress } else { '' }
+    Start-Work $CallScript @("http://$($cfg.host):$($cfg.port)", $cfg.token, $method, $path, $json) $then $ctx
+}
+$callTimer = New-Object Windows.Threading.DispatcherTimer
+$callTimer.Interval = [TimeSpan]::FromMilliseconds(60)
+$callTimer.Add_Tick({
+    foreach ($c in @($calls)) {
+        if (-not $c.H.IsCompleted) { continue }
+        $calls.Remove($c)
+        try { $res = $c.PS.EndInvoke($c.H); $c.PS.Dispose(); & $c.Then ($res | Select-Object -Last 1) $c.Ctx }
+        catch { Add-Content -LiteralPath (Join-Path $env:TEMP 'ToTV.log') -Value ("{0}  {1}  {2}" -f (Get-Date -Format s), $_.Exception.Message, $_.InvocationInfo.PositionMessage) }
+    }
+})
+
+# ---------- connection: the window can stay open for days, so the TV may come and go ----------
+function Go-Offline {
+    $state.phase = 'connect'; $state.nextFind = [DateTime]::UtcNow.AddSeconds(5)
+    $ui.Sub.Text = "Can't find Aurora on your network, still looking…"; $ui.Led.Fill = $red
+    $ui.Status.Foreground = $soft
+    $ui.Status.Text = if (Pending) { 'Files are sent as soon as the TV is on and connected.' } else { 'Is the TV on and connected to your home network?' }
+}
+function Start-Find {
+    if ($state.finding) { return }
+    $state.finding = $true
+    Start-Work $FindScript @($cfg.host, $cfg.port) {
+        param($tv, $ctx)
+        $state.finding = $false
+        $state.nextFind = [DateTime]::UtcNow.AddSeconds($(if ($tv) { 20 } else { 5 }))
+        if (-not (Use-Tv "$tv")) { if ($state.phase -ne 'pairing' -and -not $state.up) { Go-Offline }; return }
+        if ($state.phase -ne 'connect') { return }
+        if (-not $cfg.token -or (Api 'GET' '/list?dir=Movies').Code -eq 401) { Start-Pairing } else { $state.phase = 'ready' }
+    } $null
+}
+
+# files dropped on the desktop icon while this window is open
+function Read-Inbox {
+    foreach ($f in [IO.Directory]::GetFiles($inbox, '*.txt')) {
+        $dropped = @([IO.File]::ReadAllLines($f)); [IO.File]::Delete($f)
+        if ($win.WindowState -eq 'Minimized') { $win.WindowState = 'Normal' }
+        $win.Topmost = $true; [void]$win.Activate(); $win.Topmost = $false
+        if ($dropped.Count) { $ui.SendTab.IsChecked = $true; Add-Files $dropped }
+    }
+}
+
+# ---------- questions inside the window (rename, delete) ----------
+$askState = @{ Then = $null; Ctx = $null }
+function Show-Ask([string]$title, [string]$text, [string]$yes, $then, $ctx, [string]$name = '', [string]$ext = '') {
+    $askState.Then = $then; $askState.Ctx = $ctx
+    $ui.AskTitle.Text = $title; $ui.AskText.Text = $text; $ui.AskYes.Content = $yes
+    $ui.AskText.Visibility = if ($text) { 'Visible' } else { 'Collapsed' }
+    $ui.AskInput.Visibility = if ($name) { 'Visible' } else { 'Collapsed' }
+    $ui.Ask.Visibility = 'Visible'; $win.UpdateLayout()
+    # for a delete, Cancel has the focus, so pressing Enter by habit deletes nothing
+    if ($name) { $ui.AskBox.Text = $name; $ui.AskExt.Text = $ext; [void]$ui.AskBox.Focus(); $ui.AskBox.SelectAll() } else { [void]$ui.AskNo.Focus() }
+}
+function Close-Ask([bool]$yes) {
+    if ($ui.Ask.Visibility -ne 'Visible') { return }
+    $ui.Ask.Visibility = 'Collapsed'; [void]$ui.Files.Focus()
+    if ($yes) { & $askState.Then $askState.Ctx }
+}
+$ui.AskYes.Add_Click({ Close-Ask $true })
+$ui.AskNo.Add_Click({ Close-Ask $false })
+$ui.Ask.Add_PreviewKeyDown({
+    if ($_.Key -eq 'Escape') { $_.Handled = $true; Close-Ask $false }
+    elseif ($_.Key -eq 'Return' -and $ui.AskBox.IsKeyboardFocused) { $_.Handled = $true; Close-Ask $true }
+})
+
+# ---------- the SSD's files ----------
+$ssd = @{ dir = 'Movies'; items = @(); editable = $false; turn = 0 }
+function Join-Rel([string]$dir, [string]$name) { if ($dir) { return "$dir/$name" } else { return $name } }
+function Note([string]$text, $brush = $dim) { $ui.SsdNote.Text = $text; $ui.SsdNote.Foreground = $brush }
+function ExtOf([string]$name) { return [IO.Path]::GetExtension($name).TrimStart('.').ToLower() }
+
+function Open-Folder([string]$dir, [string]$select = '', [string]$note = '') {
+    $ssd.turn++   # only the latest request may fill the list
+    Ask-Tv 'GET' ('/files?dir=' + (Enc $dir)) $null {
+        param($r, $ctx)
+        if ($ctx.Turn -ne $ssd.turn) { return }
+        if ($r.Code -eq 200) {
+            $ssd.dir = $ctx.Dir; $ssd.items = @($r.Json.items); $ssd.editable = [bool]$r.Json.editable
+            $state.free = [long]$r.Json.free; Show-Connected
+            Show-Folder $ctx.Select
+            if ($ctx.Note) { Note $ctx.Note }
+        } elseif ($r.Code -eq 401) { Start-Pairing }
+        elseif ($r.Code -eq 404 -and $r.Json.error -eq 'unknown') { Show-Nothing 'Aurora on the TV needs its update before it can show files.' }
+        elseif ($r.Code -eq 404 -and $ctx.Dir -ne 'Movies') { Open-Folder 'Movies' '' 'That folder is no longer there.' }
+        elseif ($r.Code) { Show-Nothing $r.Json.error }
+        else { Show-Nothing 'The TV is not answering. Is it on?' }
+    } @{ Dir = $dir; Select = $select; Note = $note; Turn = $ssd.turn }
+}
+function Show-Nothing([string]$text) {
+    $ui.Files.Items.Clear(); $ssd.items = @(); $ui.FilesEmpty.Text = $text; Note ''; Update-SsdButtons
+}
+function New-FileItem($it) {
+    $ext = ExtOf $it.name
+    $grid = New-Object Windows.Controls.Grid
+    foreach ($w in 'Auto', '*', 'Auto') { $c = New-Object Windows.Controls.ColumnDefinition; $c.Width = (New-Object Windows.GridLengthConverter).ConvertFromString($w); $grid.ColumnDefinitions.Add($c) }
+    $icon = New-Object Windows.Controls.TextBlock; $icon.FontFamily = $iconFont; $icon.FontSize = 16; $icon.Width = 30; $icon.VerticalAlignment = 'Center'
+    $icon.Foreground = if ($it.dir) { $white } else { $dim }
+    $icon.Text = Glyph $(if ($it.dir) { 'E8B7' } elseif ($VideoExt -contains $ext) { 'E8B2' } elseif ($SubExt -contains $ext) { 'ED1E' } else { 'E8A5' })
+    $sp = New-Object Windows.Controls.StackPanel; [Windows.Controls.Grid]::SetColumn($sp, 1)
+    $t = New-Object Windows.Controls.TextBlock; $t.Text = $it.name; $t.FontSize = 13.5; $t.TextTrimming = 'CharacterEllipsis'; $t.ToolTip = $it.name
+    $d = New-Object Windows.Controls.TextBlock; $d.FontSize = 11.5; $d.Foreground = $dim; $d.Margin = '0,1,0,0'
+    $d.Text = if ($it.dir) {
+        if ($it.files -lt 0) { 'folder' } elseif ($it.files -eq 0) { 'empty folder' } else { "$($it.files) file$(if ($it.files -ne 1) { 's' })   ·   $(Fmt $it.size)" }
+    } else { "$(Fmt $it.size)   ·   $([DateTimeOffset]::FromUnixTimeMilliseconds([long]$it.at).LocalDateTime.ToString('d MMM yyyy'))" }
+    [void]$sp.Children.Add($t); [void]$sp.Children.Add($d)
+    [void]$grid.Children.Add($icon); [void]$grid.Children.Add($sp)
+    if ($it.dir) {
+        $go = New-Object Windows.Controls.TextBlock; $go.Text = Glyph 'E76C'; $go.FontFamily = $iconFont; $go.FontSize = 11; $go.Foreground = $dim; $go.VerticalAlignment = 'Center'; $go.Margin = '12,0,2,0'
+        [Windows.Controls.Grid]::SetColumn($go, 2); [void]$grid.Children.Add($go)
+    }
+    $li = New-Object Windows.Controls.ListBoxItem; $li.Content = $grid; $li.Tag = $it
+    [Windows.Controls.TextSearch]::SetText($li, $it.name); [Windows.Automation.AutomationProperties]::SetName($li, $it.name)
+    return $li
+}
+function Show-Folder([string]$select) {
+    $ui.Files.Items.Clear(); $ui.FilesEmpty.Text = if ($ssd.items.Count) { '' } else { 'This folder is empty' }
+    # folders first, numbers in counting order (Episode 2 before Episode 10)
+    $sorted = $ssd.items | Sort-Object @{ e = { -not $_.dir } }, @{ e = { [regex]::Replace($_.name, '\d+', { $args[0].Value.PadLeft(10, '0') }) } }
+    foreach ($it in $sorted) {
+        $li = New-FileItem $it; [void]$ui.Files.Items.Add($li)
+        if ($select -and $it.name -eq $select) { $li.IsSelected = $true; $ui.Files.ScrollIntoView($li) }
+    }
+    if (-not $select -and $ui.Files.Items.Count) { $ui.Files.ScrollIntoView($ui.Files.Items[0]) }
+    # where we are: SSD > Movies > Dark, each part a link
+    $ui.Crumbs.Children.Clear()
+    $parts = @(@{ Name = 'SSD'; Dir = '' }); $at = ''
+    foreach ($x in ($ssd.dir -split '/' | Where-Object { $_ })) { $at = Join-Rel $at $x; $parts += @{ Name = $x; Dir = $at } }
+    for ($i = 0; $i -lt $parts.Count; $i++) {
+        $b = New-Object Windows.Controls.Button; $b.Style = $win.FindResource('IconButton'); $b.Width = [double]::NaN; $b.Height = 26; $b.Tag = $parts[$i].Dir
+        $bt = New-Object Windows.Controls.TextBlock; $bt.Text = $parts[$i].Name; $bt.FontSize = 13; $bt.Margin = '7,0,7,1'; $bt.MaxWidth = 260; $bt.TextTrimming = 'CharacterEllipsis'
+        if ($i -eq $parts.Count - 1) { $bt.FontWeight = 'SemiBold'; $b.Foreground = $white }
+        $b.Content = $bt; [Windows.Automation.AutomationProperties]::SetName($b, "Go to $($parts[$i].Name)")
+        $b.Add_Click({ Open-Folder $this.Tag }); [void]$ui.Crumbs.Children.Add($b)
+        if ($i -lt $parts.Count - 1) {
+            $sep = New-Object Windows.Controls.TextBlock; $sep.Text = Glyph 'E76C'; $sep.FontFamily = $iconFont; $sep.FontSize = 8; $sep.Foreground = $dim; $sep.VerticalAlignment = 'Center'; [void]$ui.Crumbs.Children.Add($sep)
+        }
+    }
+    $ui.UpBtn.IsEnabled = [bool]$ssd.dir; $ui.UpBtn.Opacity = if ($ssd.dir) { 1 } else { 0.35 }
+    Note $(if ($ssd.editable) { '' } else { 'Only things inside Movies can be renamed or deleted from here.' })
+    Update-SsdButtons
+    if ($ui.SsdTab.IsChecked -and $ui.Ask.Visibility -ne 'Visible') { [void]$ui.Files.Focus() }
+}
+function Selected { return @($ui.Files.SelectedItems | ForEach-Object { $_.Tag }) }
+function Update-SsdButtons {
+    $n = $ui.Files.SelectedItems.Count
+    $ui.RenameBtn.IsEnabled = $ssd.editable -and $n -eq 1; $ui.DeleteBtn.IsEnabled = $ssd.editable -and $n -gt 0
+}
+function Go-Up {
+    if (-not $ssd.dir) { return }
+    $cut = $ssd.dir.LastIndexOf('/'); $name = $ssd.dir.Substring($cut + 1)
+    Open-Folder $(if ($cut -ge 0) { $ssd.dir.Substring(0, $cut) } else { '' }) $name
+}
+function Open-Selected { $it = @(Selected); if ($it.Count -eq 1 -and $it[0].dir) { Open-Folder (Join-Rel $ssd.dir $it[0].name) } }
+
+# subtitle files that belong to a video ("Dark S01E01.ar.srt" to "Dark S01E01.mkv")
+function Its-Subtitles($it) {
+    if ($it.dir -or $VideoExt -notcontains (ExtOf $it.name)) { return @() }
+    $base = [IO.Path]::GetFileNameWithoutExtension($it.name)
+    return @($ssd.items | Where-Object {
+        -not $_.dir -and $SubExt -contains (ExtOf $_.name) -and $_.name.Length -gt $base.Length -and
+        $_.name.StartsWith($base, [StringComparison]::OrdinalIgnoreCase) -and '._- '.Contains([string]$_.name[$base.Length]) })
+}
+# does the changes one after another, then shows the folder again
+function Next-Change($plan) {
+    if ($plan.Steps.Count -eq 0 -or $plan.Problem) {
+        # files still waiting get their place worked out again, as folders may have changed
+        $state.refresh = $true; foreach ($j in $jobs) { if ($j.State -eq 'waiting' -and -not $j.Sent) { $j.Rel = $null } }
+        Open-Folder $plan.Dir $plan.Select $(if ($plan.Problem) { $plan.Problem } else { $plan.Done })
+        return
+    }
+    $step = $plan.Steps[0]; $plan.Steps.RemoveAt(0)
+    Ask-Tv 'POST' $step.Call $step.Body {
+        param($r, $plan)
+        if ($r.Code -ne 200) { $plan.Problem = if ($r.Code) { "$($r.Json.error)." } else { 'The TV is not answering. Is it on?' } }
+        Next-Change $plan
+    } $plan
+}
+function Ask-Delete {
+    if (-not $ui.DeleteBtn.IsEnabled) { return }
+    $picked = @(Selected); $all = New-Object System.Collections.ArrayList
+    foreach ($it in $picked) { foreach ($x in @($it) + @(Its-Subtitles $it)) { if ($x -and -not $all.Contains($x)) { [void]$all.Add($x) } } }
+    $files = 0; $bytes = 0L; $known = $true
+    foreach ($x in $all) { if (-not $x.dir) { $files++; $bytes += [long]$x.size } elseif ($x.files -lt 0) { $known = $false } else { $files += $x.files; $bytes += [long]$x.size } }
+    $what = if ($picked.Count -eq 1) { "`"$($picked[0].name)`"" } else { "$($picked.Count) items" }
+    $text = $(if ($known) { "$files file$(if ($files -ne 1) { 's' }), $(Fmt $bytes)$(if ($all.Count -gt $picked.Count) { ', including matching subtitles' }). " }) + 'This deletes from the SSD for good: there is no Recycle Bin on the TV.'
+    Show-Ask "Delete ${what}?" $text 'Delete' {
+        param($ctx)
+        Note 'Deleting…'
+        $steps = New-Object System.Collections.ArrayList
+        foreach ($x in $ctx.All) { [void]$steps.Add(@{ Call = '/delete'; Body = @{ path = (Join-Rel $ctx.Dir $x.name) } }) }
+        Next-Change @{ Steps = $steps; Dir = $ctx.Dir; Select = ''; Done = "Deleted $($ctx.What)."; Problem = '' }
+    } @{ All = $all; Dir = $ssd.dir; What = $what }
+}
+function Ask-Rename {
+    if (-not $ui.RenameBtn.IsEnabled) { return }
+    $it = @(Selected)[0]; $subs = @(Its-Subtitles $it)
+    $ext = if ($it.dir) { '' } else { [IO.Path]::GetExtension($it.name) }
+    $base = $it.name.Substring(0, $it.name.Length - $ext.Length)
+    Show-Ask 'Rename' $(if ($subs.Count) { 'Its subtitles are renamed with it.' }) 'Rename' {
+        param($ctx)
+        $new = $ui.AskBox.Text.Trim()
+        if (-not $new -or $new -ceq $ctx.Base) { return }
+        if ($new -match '[\\/:*?"<>|]') { Note 'A name can''t contain \ / : * ? " < > |' $red; return }
+        Note 'Renaming…'
+        $steps = New-Object System.Collections.ArrayList
+        [void]$steps.Add(@{ Call = '/rename'; Body = @{ path = (Join-Rel $ctx.Dir $ctx.Item.name); name = "$new$($ctx.Ext)" } })
+        foreach ($x in $ctx.Subs) { [void]$steps.Add(@{ Call = '/rename'; Body = @{ path = (Join-Rel $ctx.Dir $x.name); name = ($new + $x.name.Substring($ctx.Base.Length)) } }) }
+        Next-Change @{ Steps = $steps; Dir = $ctx.Dir; Select = "$new$($ctx.Ext)"; Done = 'Renamed.'; Problem = '' }
+    } @{ Item = $it; Dir = $ssd.dir; Base = $base; Ext = $ext; Subs = $subs } $base $ext
+}
+$ui.Files.Add_SelectionChanged({ Update-SsdButtons })
+$ui.Files.Add_MouseDoubleClick({ if ([Windows.Controls.ItemsControl]::ContainerFromElement($ui.Files, $_.OriginalSource)) { Open-Selected } })
+$ui.Files.Add_PreviewKeyDown({
+    $key = $_; $key.Handled = $true
+    switch ("$($key.Key)") { 'Return' { Open-Selected } 'Back' { Go-Up } 'Delete' { Ask-Delete } 'F2' { Ask-Rename } 'F5' { Open-Folder $ssd.dir } default { $key.Handled = $false } }
+})
+$ui.UpBtn.Add_Click({ Go-Up })
+$ui.RefreshBtn.Add_Click({ Open-Folder $ssd.dir })
+$ui.RenameBtn.Add_Click({ Ask-Rename })
+$ui.DeleteBtn.Add_Click({ Ask-Delete })
+
+function Show-Tab {
+    $onSsd = [bool]$ui.SsdTab.IsChecked
+    foreach ($n in 'SsdView', 'SsdTools') { $ui[$n].Visibility = if ($onSsd) { 'Visible' } else { 'Collapsed' } }
+    foreach ($n in 'SendView', 'SendTools') { $ui[$n].Visibility = if ($onSsd) { 'Collapsed' } else { 'Visible' } }
+    if (-not $onSsd) { $ui.Bottom.Visibility = 'Visible' }
+    elseif ($state.phase -eq 'work' -or $state.phase -eq 'done') { Open-Folder $ssd.dir }
+    else { Show-Nothing 'Connecting to the TV…' }
+}
+$ui.SsdTab.Add_Checked({ Show-Tab })
+$ui.SendTab.Add_Checked({ Show-Tab })
+
 $timer = New-Object Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(300)
 $timer.Add_Tick({
     try {
+        Read-Inbox
         switch ($state.phase) {
-            'connect' {
-                if (-not (Find-Tv)) { $ui.Sub.Text = "Can't find Aurora on your network"; $ui.Led.Fill = $red; $ui.Status.Text = 'Is the TV on and connected to your home network?'; $timer.Stop(); return }
-                if (-not $cfg.token -or (Api 'GET' '/list?dir=Movies').Code -eq 401) { Start-Pairing; return }
-                $state.phase = 'ready'
-            }
+            'connect' { if ([DateTime]::UtcNow -ge $state.nextFind) { Start-Find }; return }
             'pairing' { return }
             'ready' {
-                $state.existing = Remote-List 'Movies'
+                $state.existing = @(Remote-List 'Movies')
                 $state.free = (Remote-Stat 'Movies/.').Free
                 Show-Connected
+                $ui.Status.Text = ''
                 $state.phase = 'work'
+                if ($ui.SsdTab.IsChecked) { Open-Folder $ssd.dir }
             }
             { $_ -eq 'work' -or $_ -eq 'done' } {
                 if ($state.up -and $state.up.done) { Finish-Current }
@@ -637,6 +1002,7 @@ $timer.Add_Tick({
                 # totals
                 $total = 0L; $processed = 0L
                 foreach ($j in $jobs) {
+                    if ($j.Old) { continue }
                     $total += $j.File.Length
                     if ($j.State -eq 'done' -or $j.State -eq 'skipped' -or $j.State -eq 'failed') { $processed += $j.File.Length }
                     elseif ($j.State -eq 'waiting') { $processed += $j.Sent }
@@ -648,7 +1014,11 @@ $timer.Add_Tick({
                 $pending = Pending
                 $failedAny = [bool]($jobs | Where-Object { $_.State -eq 'failed' })
                 $ui.PauseBtn.Visibility = if ($pending -or $failedAny) { 'Visible' } else { 'Collapsed' }
-                $ui.CancelBtn.Visibility = if ($pending) { 'Visible' } else { 'Collapsed' }
+                $ui.CancelBtn.Visibility = if ($jobs.Count) { 'Visible' } else { 'Collapsed' }
+                $ui.CancelText.Text = if ($pending) { 'Cancel all' } else { 'Clear list' }
+                $ui.Bottom.Visibility = if ($ui.SsdTab.IsChecked -and -not $pending) { 'Collapsed' } else { 'Visible' }
+                # with nothing being sent, look now and then whether the TV is still there
+                if (-not $state.up -and [DateTime]::UtcNow -ge $state.nextFind) { Start-Find }
                 if (-not $pending -and $failedAny) { $ui.PauseIcon.Text = $G.Retry; $ui.PauseText.Text = 'Retry' }
                 elseif ($ui.PauseText.Text -eq 'Retry') { Set-Paused $state.paused }
                 $tb = $win.TaskbarItemInfo
@@ -679,22 +1049,19 @@ $timer.Add_Tick({
                     $state.samples.Clear()
                     if ($jobs.Count -eq 0) { $ui.Status.Text = ''; $tb.ProgressState = 'None'; return }
                     if ($state.phase -eq 'done') { return }
-                    $copied = @($jobs | Where-Object { $_.State -eq 'done' }).Count; $skipped = @($jobs | Where-Object { $_.State -eq 'skipped' }).Count; $failed = @($jobs | Where-Object { $_.State -eq 'failed' }).Count
+                    $copied = @($jobs | Where-Object { $_.State -eq 'done' -and -not $_.Old }).Count; $skipped = @($jobs | Where-Object { $_.State -eq 'skipped' -and -not $_.Old }).Count; $failed = @($jobs | Where-Object { $_.State -eq 'failed' -and -not $_.Old }).Count
                     if ($state.paused) { Set-Paused $false }
                     if ($copied -and -not $state.rescanned) { try { [void](Api 'POST' '/rescan') } catch { }; $state.rescanned = $true }
                     $ui.Status.Foreground = if ($failed) { $amber } else { $green }
                     $ui.Status.Text = "Done: $copied sent" + $(if ($skipped) { ", $skipped already there" }) + $(if ($failed) { ", $failed didn't finish" }) + $(if ($copied) { '. Aurora is showing them now.' } else { '.' })
                     $tb.ProgressState = if ($failed) { 'Error' } else { 'None' }
                     $state.phase = 'done'
-                    if (-not $failed -and -not $state.closing) {
-                        # closes by itself a few seconds later, unless the mouse is on the window or more files arrive
-                        $state.closing = $true
-                        $t2 = New-Object Windows.Threading.DispatcherTimer; $t2.Interval = [TimeSpan]::FromSeconds(6)
-                        $t2.Add_Tick({ if ($state.phase -ne 'done') { $this.Stop() } elseif (-not $win.IsMouseOver) { $win.Close() } }); $t2.Start()
-                    }
+                    if ($copied -and $ui.SsdTab.IsChecked) { Open-Folder $ssd.dir }
                 }
             }
         }
+    } catch [Net.WebException] {
+        Go-Offline
     } catch {
         $ui.Status.Foreground = $red; $ui.Status.Text = $_.Exception.Message
         Add-Content -LiteralPath (Join-Path $env:TEMP 'ToTV.log') -Value ("{0}  {1}  {2}" -f (Get-Date -Format s), $_.Exception.Message, $_.InvocationInfo.PositionMessage)
@@ -703,7 +1070,7 @@ $timer.Add_Tick({
 
 # ---------- buttons, drag and drop ----------
 $win.Add_DragOver({ $_.Effects = if ($_.Data.GetDataPresent([Windows.DataFormats]::FileDrop)) { 'Copy' } else { 'None' }; $_.Handled = $true })
-$win.Add_Drop({ Add-Files ($_.Data.GetData([Windows.DataFormats]::FileDrop)) })
+$win.Add_Drop({ $ui.SendTab.IsChecked = $true; Add-Files ($_.Data.GetData([Windows.DataFormats]::FileDrop)) })
 $ui.AddFilesBtn.Add_Click({
     $d = New-Object Microsoft.Win32.OpenFileDialog
     $d.Title = 'Choose videos to send to the TV'; $d.Multiselect = $true
@@ -722,11 +1089,12 @@ $ui.AddFolderBtn.Add_Click({
 $ui.PauseBtn.Add_Click({
     if ($ui.PauseText.Text -eq 'Retry') {
         # files that didn't finish go again, continuing from what the TV already has
-        foreach ($j in $jobs) { if ($j.State -eq 'failed') { $j.State = 'waiting'; Set-Icon $j.Row $G.Wait $dim; $j.Row.Detail.Text = 'waiting to continue' } }
-        $state.phase = 'work'; $state.closing = $false; $state.rescanned = $false; Set-Paused $false
+        foreach ($j in $jobs) { if ($j.State -eq 'failed') { $j.State = 'waiting'; $j.Old = $false; Set-Icon $j.Row $G.Wait $dim; $j.Row.Detail.Text = 'waiting to continue' } }
+        $state.phase = 'work'; $state.rescanned = $false; Set-Paused $false
     } else { Set-Paused (-not $state.paused) }
 })
 $ui.CancelBtn.Add_Click({
+    if (-not (Pending)) { foreach ($j in @($jobs)) { Remove-QueueItem $j }; return }
     if ($state.up) { $state.up.stop = 'cancelled'; $state.cur.Row.Detail.Text = 'Cancelling…' }
     foreach ($j in @($jobs)) { if ($j -ne $state.cur -and ($j.State -eq 'waiting' -or $j.State -eq 'failed')) { Remove-QueueItem $j } }
     Set-Paused $false
@@ -744,5 +1112,6 @@ $win.Add_Closing({
 $win.Add_ContentRendered({ $win.Activate() | Out-Null })
 
 Add-Files $Paths
-$timer.Start()
+$timer.Start(); $callTimer.Start()
 [void]$win.ShowDialog()
+$only.ReleaseMutex()
