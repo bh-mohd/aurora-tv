@@ -87,6 +87,19 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var panelList: LinearLayout
     private lateinit var info: TextView
     private lateinit var subs: SubtitleView
+    private lateinit var styled: StyledSubs
+    /** .ass files next to the film, by the name their track gets in the player */
+    private val assFiles = java.util.concurrent.ConcurrentHashMap<String, File>()
+    private var styledFile: File? = null
+    private var even = false
+    private val eachFrame = object : android.view.Choreographer.FrameCallback {
+        override fun doFrame(t: Long) {
+            if (!styled.active) return
+            even = !even
+            if (even) player?.let { styled.show(it.currentPosition) }   // 30 times a second is plenty for a film
+            android.view.Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
     private lateinit var pauseBar: View
     private lateinit var pauseTime: TextView
     private lateinit var pauseTotal: TextView
@@ -131,6 +144,9 @@ class PlayerActivity : ComponentActivity() {
         subs = findViewById(R.id.subs); pauseBar = findViewById(R.id.pauseBar)
         pauseTime = findViewById(R.id.pauseTime); pauseTotal = findViewById(R.id.pauseTotal); pauseProg = findViewById(R.id.pauseProg)
         video.subtitleView?.visibility = View.GONE   // we draw subtitles in our own layer
+        // styled subtitles lie exactly over the picture, black bars left out
+        styled = StyledSubs(this)
+        (video.videoSurfaceView?.parent as? android.view.ViewGroup)?.addView(styled, android.view.ViewGroup.LayoutParams(-1, -1))
 
         video.resizeMode = prefs.getInt("resize", AspectRatioFrameLayout.RESIZE_MODE_FIT)
         styleSubtitles()
@@ -216,6 +232,8 @@ class PlayerActivity : ComponentActivity() {
         handler.postDelayed(showOpening, 10_000)   // only if it still has not started after 10 s
         textChosen = false
         audioChosen = false
+        assFiles.clear()
+        dropStyled()
         cuesLogged = 0
         recoveries = 0
         upNext = false
@@ -247,7 +265,8 @@ class PlayerActivity : ComponentActivity() {
             MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(src))
                 .setMimeType(when (s.extension.lowercase()) { "vtt" -> MimeTypes.TEXT_VTT; "ass", "ssa" -> MimeTypes.TEXT_SSA; else -> MimeTypes.APPLICATION_SUBRIP })
                 .setLanguage(guessLanguage(s.name) ?: Subs.language(src))
-                .setLabel(("from file " + s.nameWithoutExtension.removePrefix(f.nameWithoutExtension).trim(' ', '.', '-', '_')).trim())
+                .setLabel(("from file " + s.nameWithoutExtension.removePrefix(f.nameWithoutExtension).trim(' ', '.', '-', '_')).trim()
+                    .also { if (Subs.isAss(s)) assFiles[it] = s })
                 .build()
         }
         diag("load ${f.name}: subtitle files = " + subFiles.joinToString { it.name }.ifBlank { "none" })
@@ -318,6 +337,7 @@ class PlayerActivity : ComponentActivity() {
             "type${g.type} ${f.sampleMimeType} ${f.language ?: "-"} '${f.label ?: ""}' ok=${g.isSupported} on=${g.isSelected}"
         })
         if (info.visibility == View.VISIBLE) info.text = infoText()
+        syncStyled(tracks)
         if (!audioChosen && tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) { audioChosen = true; pickJapanese(tracks) }
         if (textChosen) return
         val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
@@ -345,6 +365,31 @@ class PlayerActivity : ComponentActivity() {
         val track = (0 until best.length).firstOrNull { best.isTrackSupported(it) } ?: return
         if (!best.isTrackSelected(track)) selectText(best, track)
         diag("chose subtitle: ${best.getTrackFormat(0).language ?: "-"} '${best.getTrackFormat(0).label ?: ""}'")
+    }
+
+    /** Styled subtitles for the .ass file that is on, unless switched off; the plain text shows until they are ready. */
+    private fun syncStyled(tracks: Tracks) {
+        val on = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }?.getTrackFormat(0)?.label
+        val file = on?.let { assFiles[it] }?.takeIf { prefs.getBoolean("styledSubs", true) }
+        if (file == styledFile) return
+        dropStyled()
+        if (file == null) return
+        styledFile = file
+        val v = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }?.getTrackFormat(0)
+        styled.open(file, v?.width ?: 0, v?.height ?: 0) { ok, note ->
+            diag("styled subtitles: $note")
+            if (ok) {
+                subs.alpha = 0f
+                android.view.Choreographer.getInstance().run { removeFrameCallback(eachFrame); postFrameCallback(eachFrame) }
+            }
+        }
+    }
+
+    private fun dropStyled() {
+        styledFile = null
+        styled.close()
+        subs.alpha = 1f
+        android.view.Choreographer.getInstance().removeFrameCallback(eachFrame)
     }
 
     private fun selectText(g: Tracks.Group, track: Int) {
@@ -498,6 +543,7 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         if (info.visibility == View.VISIBLE) info.text = infoText()
+        if (styled.active && ++ticks % 20 == 0) styled.stats()?.let { diag(it) }
         // offer the next episode during the credits
         if (!upNext && queue.isNotEmpty() && dur > 60_000 && dur - pos in 1..25_000 && p.isPlaying) {
             upNext = true
@@ -602,6 +648,14 @@ class PlayerActivity : ComponentActivity() {
                         e.apply()
                     }
                 }
+            }
+        }
+        if (assFiles.isNotEmpty()) {
+            val on = prefs.getBoolean("styledSubs", true)
+            items += Item("Original style: " + if (on) "On" else "Off",
+                if (on) "Signs and songs look and move as they were made. Press to show plain text" else "Plain text in Aurora's style. Press to show signs and songs as they were made", on) {
+                prefs.edit().putBoolean("styledSubs", !on).apply()
+                syncStyled(p.currentTracks)
             }
         }
         val size = prefs.getInt("subSize", 1)
@@ -857,6 +911,7 @@ class PlayerActivity : ComponentActivity() {
 
     private var loadedAt = 0L
     private var ready = false
+    private var ticks = 0
     private var startAt = 0L
     private var droppedTotal = 0
     /** a slow file: say so, rather than a black screen that looks stuck */
@@ -878,6 +933,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        dropStyled()
         player?.release()
         player = null
         super.onDestroy()

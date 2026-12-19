@@ -26,9 +26,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
     lint { checkReleaseBuilds = false; abortOnError = false }
 }
+
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
@@ -41,4 +42,6 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.0")
     // software decoding for audio the TV can't decode itself (DTS, DTS-HD, TrueHD); built by the Jellyfin project
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
+    // libass, the subtitle engine VLC uses, for .ass subtitles in their own style (MIT wrapper by peerless2012)
+    implementation("io.github.peerless2012:ass-kt:0.5.1")
 }

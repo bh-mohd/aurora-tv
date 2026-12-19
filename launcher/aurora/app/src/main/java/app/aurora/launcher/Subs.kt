@@ -21,18 +21,23 @@ object Subs {
         val utf16 = isUtf16(bytes)
         val fine = utf16 || isUtf8(bytes)
         if (fine && !ass) return f
-        val text = when {
-            utf16 -> String(bytes, Charsets.UTF_16)
-            fine -> String(bytes, Charsets.UTF_8)
-            else -> String(bytes, Charset.forName(if (looksArabic(bytes, f.name)) "windows-1256" else "windows-1252"))
-        }
+        val text = decode(bytes, f.name)
         val tidy = if (ass) tidyAss(text) else null
         if (fine && tidy == null) return f
         val tmp = File(out.path + ".tmp")
         return runCatching { tmp.writeText(tidy ?: text, Charsets.UTF_8); if (tmp.renameTo(out)) out else f }.getOrDefault(f)
     }
 
-    private fun isAss(f: File) = f.extension.lowercase() in setOf("ass", "ssa")
+    private fun decode(b: ByteArray, name: String) = when {
+        isUtf16(b) -> String(b, Charsets.UTF_16)
+        isUtf8(b) -> String(b, Charsets.UTF_8)
+        else -> String(b, Charset.forName(if (looksArabic(b, name)) "windows-1256" else "windows-1252"))
+    }
+
+    /** The whole file as text, whatever its encoding (for styled subtitles, which want it untouched). */
+    fun text(f: File): String? = runCatching { decode(f.readBytes(), f.name).removePrefix("\uFEFF") }.getOrNull()
+
+    fun isAss(f: File) = f.extension.lowercase() in setOf("ass", "ssa")
     private fun isUtf16(b: ByteArray) = b.size >= 2 && ((b[0] == 0xFF.toByte() && b[1] == 0xFE.toByte()) || (b[0] == 0xFE.toByte() && b[1] == 0xFF.toByte()))
 
     /** The ten parts of a "Dialogue:" line: layer, start, end, style, name, left, right, vertical, effect, text. */
