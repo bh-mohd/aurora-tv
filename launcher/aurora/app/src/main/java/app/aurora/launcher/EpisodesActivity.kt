@@ -86,7 +86,7 @@ class EpisodesActivity : ComponentActivity() {
         val next = nextUp(this, show)
         showSeason(next.season, focus = next)
 
-        // season posters: one look-up for the whole show, then kept on disk
+        // season cards wear the show's other posters (no spoilers): one look-up per show, then kept on disk
         lifecycleScope.launch {
             val map = withContext(Dispatchers.IO) { Art.seasonPosters(this@EpisodesActivity, show.key, seasons) }
             if (!map.isNullOrEmpty()) {
@@ -141,7 +141,7 @@ class EpisodesActivity : ComponentActivity() {
 
     inner class SeasonAdapter(private val seasons: List<Int>) : RecyclerView.Adapter<SeasonAdapter.VH>() {
         var selected = -1
-        /** Season number to poster URL, once TMDB has answered (empty without a key). */
+        /** Season number to one of the show's alternative posters, once TMDB has answered (empty without a key). */
         var posters: Map<Int, String> = emptyMap()
         private val accent = Palette.accent(show.key)
 
