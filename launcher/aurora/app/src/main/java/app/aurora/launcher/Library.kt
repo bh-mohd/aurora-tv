@@ -12,14 +12,17 @@ class Movie(val title: String, val year: Int?, val file: File, val added: Long, 
 }
 
 /** One episode file. [show] is set when the show is built. */
-class Episode(val season: Int, val number: Int, val title: String?, val file: File, val added: Long) {
+class Episode(
+    val season: Int, val number: Int, val title: String?, val file: File, val added: Long,
+    val counted: Boolean = true,   // false: a special without a number of its own ("OAD"), so online names can't be matched to it
+) {
     lateinit var show: Show
-    val label get() = "S$season · E$number"
+    val label get() = if (season == 0) "Special $number" else "S$season · E$number"
 }
 
 class Show(val title: String, val episodes: List<Episode>) {
     val added = episodes.maxOf { it.added }
-    val seasons = episodes.map { it.season }.distinct().size
+    val seasons = episodes.map { it.season }.distinct().count { it > 0 }.coerceAtLeast(1)   // specials are not a season
     val uhd = episodes.any { Names.isUhd(it.file.path) }
     val key get() = "tv:" + norm(title)
 
@@ -38,18 +41,41 @@ class Library(val movies: List<Movie>, val shows: List<Show>, val volume: File?,
     val count get() = movies.size + shows.size
 }
 
-private val NON_ALNUM = Regex("[^a-z0-9]+")
+private val NON_ALNUM = Regex("""[^\p{L}\p{N}]+""")   // any alphabet, so Arabic titles keep their letters
 /** The last scanned library, shared with the episode screen. */
 object Current { @Volatile var library: Library? = null }
 
 fun norm(s: String) = s.lowercase().replace(NON_ALNUM, "")
 
-/** Turns release-style file names into titles, years and episode numbers. */
+/**
+ * Turns release-style file names into titles, years and episode numbers. To TV (ToTV.ps1) has the same rules:
+ * change both together, or a show is sent as one thing and shown as another.
+ *
+ *   Dark S01E05 · 1x05 · Season 1 Episode 5          said outright
+ *   [Group] Haikyuu!! 2nd Season [19][1080p]         anime: the number in brackets
+ *   [Group] Show S2 - 05 (1080p) · Show Ep 05        anime: after a dash, or a word for episode
+ *   Show S01/105 - Title · Show S01/05 · Show/05     only a number: the folder says the rest
+ *   [Group] Haikyuu!! [OAD]                          a special (season 0)
+ * Without a season in the file name or its folder it is season 1. A year after the number means a film
+ * ("Star Wars - 04 - A New Hope (1977)").
+ */
 object Names {
-    private val SE = Regex("""(?i)(?:^|[ ._\-\[(])S(\d{1,2})[ ._-]*E(\d{1,3})""")
-    private val XE = Regex("""(?i)(?:^|[ ._\-])(\d{1,2})x(\d{2,3})(?=[ ._\-]|$)""")
-    private val SEASON_DIR = Regex("""(?i)^(.*?)[ ._-]*(?:S|Season[ ._-]*)(\d{1,2})$""")
-    private val NUM_EP = Regex("""^(\d{1,2})(\d{2})(?=[ ._\-]|$)""")
+    private val SE = Regex("""(?i)(?:^|[ ._\-\[(])S([0-9]{1,2})[ ._-]*E([0-9]{1,4})""")
+    private val XE = Regex("""(?i)(?:^|[ ._\-])([0-9]{1,2})x([0-9]{2,3})(?=[ ._\-]|$)""")
+    private val WORDS = Regex("""(?i)(?:^|[ ._\-\[(])(?:Season|الموسم)[ ._-]*([0-9]{1,2})[ ._,\-]*(?:Episode|Ep|الحلقة)[ ._-]*([0-9]{1,4})(?![0-9])""")
+    private val SPECIAL = Regex("""(?i)(?:[\[(]|[ ._]-[ ._]*)(OAD|OVA|OAV|SP|Specials?|NCOP|NCED|PV|CM|Menu)[ ._-]*([0-9]{0,2})(?:v[0-9])?(?=[\])]|[ ._]*[\[(]|$)[\])]?""")
+    private val IN_BRACKETS = Regex("""(?i)[\[【]([0-9]{2,4})(?:-[0-9]{2,4})?(?:v[0-9])?(?:[ ._-]?(?:END|FIN))?[\]】]""")
+    private val EP_WORD = Regex("""(?i)(?:^|[ ._\-\[(])(?:(?:Episode|Ep|الحلقة|حلقة)[ ._-]*([0-9]{1,4})|E([0-9]{2,4}))(?:v[0-9])?(?![0-9A-Za-z])""")
+    private val AFTER_DASH = Regex("""(?i)[ ._][\-–][ ._]*([0-9]{2,4})(?:v[0-9])?(?:[ ._-]?(?:END|FIN))?(?=[ ._\-\[(【]|$)""")
+    private val NUM_EP = Regex("""^([0-9]{1,2})([0-9]{2})(?=[ ._\-]|$)""")
+    private val STARTS = Regex("""^([0-9]{1,4})(?:v[0-9])?(?=[ ._\-\[(]|$)""")
+    private val ENDS = Regex("""^(.*[^0-9 ]) +([0-9]{2,3})$""")
+    private val NOT_EPISODES = setOf(264, 265, 480, 576, 720, 1080, 1440, 2160)
+    private val SEASON = Regex("""(?i)^(?:(.*?)[ \-]+)?(?:S|Season[ \-]*|الموسم[ \-]*)([0-9]{1,2})(?=[ \-]|$)""")
+    private val NTH_SEASON = Regex("""(?i)^(?:(.*?)[ \-]+)?([0-9]{1,2})(?:st|nd|rd|th)[ \-]+Season(?=[ \-]|$)""")
+    private val BOXED_SEASON = Regex("""(?i)[\[(]((?:S|Season[ ._-]*)[0-9]{1,2})[\])]""")
+    private val SPECIAL_SHOW = Regex("""(?i)^(.*?)[ \-]+(OVA|OAD|OAV|Specials?)$""")
+    private val BOX = Regex("""\[([^\]]*)\]""")
     private val YEAR = Regex("""(?<!\d)(19[2-9]\d|20[0-4]\d)(?!\d)""")
     private val JUNK = Regex(
         """(?i)(?:^|[ ._\-\[(])(2160p|1080p|720p|480p|4k|uhd|hdr10\+?|hdr|dolby[ ._]?vision|bluray|blu-ray|brrip|bdrip|""" +
@@ -71,21 +97,60 @@ object Names {
 
     data class Parsed(val show: String?, val season: Int, val episode: Int, val epTitle: String?, val movieTitle: String?, val year: Int?)
 
-    fun parse(file: File): Parsed {
+    /** "Haikyuu!! 2nd Season" or "Show.S02.1080p" -> the show's name and the season; null when no season is named. */
+    fun season(raw: String): Pair<String, Int>? {
+        val s = clean(raw.replace(BOXED_SEASON, " $1 "))
+        val m = SEASON.find(s) ?: NTH_SEASON.find(s) ?: return null
+        return clean(m.groupValues[1]) to m.groupValues[2].toInt()
+    }
+
+    /** [folder]: names (without extension) of all videos in the same folder, to tell numbered episodes from films. */
+    fun parse(file: File, folder: List<String> = emptyList()): Parsed {
         val base = file.nameWithoutExtension
         val parent = file.parentFile
-        SE.find(base)?.let { m ->
+        (SE.find(base) ?: XE.find(base) ?: WORDS.find(base))?.let { m ->
             return episode(base, m.range.first, m.range.last + 1, m.groupValues[1].toInt(), m.groupValues[2].toInt(), parent)
         }
-        XE.find(base)?.let { m ->
-            return episode(base, m.range.first, m.range.last + 1, m.groupValues[1].toInt(), m.groupValues[2].toInt(), parent)
+        val dirSeason = parent?.name?.let { season(it) }
+        SPECIAL.find(base)?.let { m ->
+            val (show, s) = showAndSeason(base, m.range.first, parent)
+            val kind = m.groupValues[1].let { if (it.startsWith("special", true) || it.equals("sp", true)) "Special" else it }
+            val title = if (s != null && s > 0) "$kind (season $s)" else kind
+            return Parsed(show.ifBlank { null }, 0, m.groupValues[2].toIntOrNull() ?: 0, title, null, null)
         }
-        // "Everybody Loves Raymond S01/101 - Pilot.mkv"
-        val sd = parent?.name?.let { SEASON_DIR.find(it) }
-        if (sd != null) {
-            NUM_EP.find(base)?.let { m ->
-                val title = clean(base.substring(m.range.last + 1))
-                return Parsed(showFromDir(parent), sd.groupValues[2].toInt(), m.groupValues[2].toInt(), title.ifBlank { null }, null, null)
+        // the number alone, written the way anime is: in brackets, after "Ep" or after a dash
+        val found = IN_BRACKETS.findAll(base).firstOrNull { number(it) !in NOT_EPISODES && !isYear(it) }
+            ?: EP_WORD.find(base) ?: AFTER_DASH.findAll(base).firstOrNull { !isYear(it) }
+        if (found != null && (dirSeason != null || !YEAR.containsMatchIn(base.substring(found.range.last + 1)))) {
+            val (show, s) = showAndSeason(base, found.range.first, parent)
+            val title = clean(base.substring(found.range.last + 1)).ifBlank { null }
+            SPECIAL_SHOW.find(show)?.let { return Parsed(it.groupValues[1], 0, number(found), title, null, null) }
+            if (show.isNotBlank()) return Parsed(show, s ?: 1, number(found), title, null, null)
+        }
+        // only a number, in a folder that names the season: "Everybody Loves Raymond S01/101 - Pilot"
+        val show = showFromDir(parent) ?: ""
+        if (dirSeason != null) {
+            NUM_EP.find(base)?.takeIf { it.groupValues[1].toInt() == dirSeason.second }?.let { m ->
+                return Parsed(show, dirSeason.second, m.groupValues[2].toInt(), clean(base.substring(m.range.last + 1)).ifBlank { null }, null, null)
+            }
+            STARTS.find(base)?.let { m ->
+                return Parsed(show, dirSeason.second, number(m), clean(base.substring(m.range.last + 1)).ifBlank { null }, null, null)
+            }
+            ENDS.find(clean(base))?.let { m -> return Parsed(show, dirSeason.second, m.groupValues[2].toInt(), null, null, null) }
+        } else if (folder.size > 1 && YEAR.find(base) == null) {
+            // only a number, and most files beside it are numbered too, from 1 (or 101) up
+            STARTS.find(base)?.let { m ->
+                val all = folder.mapNotNull { n -> STARTS.find(n)?.let { number(it) } }
+                if (all.size > 1 && all.size * 2 >= folder.size && show.isNotBlank()) {
+                    val title = clean(base.substring(m.range.last + 1)).ifBlank { null }
+                    if (1 in all) return Parsed(show, 1, number(m), title, null, null)
+                    if (101 in all && number(m) > 100) return Parsed(show, number(m) / 100, number(m) % 100, title, null, null)
+                }
+            }
+            ENDS.find(clean(base))?.let { m ->
+                val name = norm(m.groupValues[1])
+                val all = folder.mapNotNull { n -> ENDS.find(clean(n))?.takeIf { norm(it.groupValues[1]) == name }?.groupValues?.get(2)?.toInt() }
+                if (all.size > 1 && 1 in all) return Parsed(m.groupValues[1].trim(' ', '-'), 1, m.groupValues[2].toInt(), null, null, null)
             }
         }
         // otherwise a film: title and year from the file name, then from its folder
@@ -98,6 +163,9 @@ object Names {
         return Parsed(null, 0, 0, null, title.ifBlank { base }, year)
     }
 
+    private fun number(m: MatchResult) = m.groupValues.drop(1).first { it.isNotEmpty() }.toInt()
+    private fun isYear(m: MatchResult) = number(m) in 1920..2049
+
     private fun episode(base: String, start: Int, end: Int, s: Int, e: Int, parent: File?): Parsed {
         var show = clean(base.substring(0, start))
         if (show.isBlank()) show = showFromDir(parent) ?: ""
@@ -105,10 +173,20 @@ object Names {
         return Parsed(show.ifBlank { null }, s, e, rest.ifBlank { null }, null, null)
     }
 
+    /** What stands before the episode number: the show, and its season when the name or the folder gives one. */
+    private fun showAndSeason(base: String, end: Int, parent: File?): Pair<String, Int?> {
+        val before = base.substring(0, end)
+        var name = clean(before)
+        if (name.isBlank()) name = BOX.findAll(before).toList().takeIf { it.size > 1 }?.let { clean(it.last().groupValues[1]) } ?: ""   // [Group][Show][01]
+        val own = season(before) ?: season(name)
+        val show = own?.first ?: name
+        return show.ifBlank { showFromDir(parent) ?: "" } to (own?.second ?: parent?.name?.let { season(it) }?.second)
+    }
+
     private fun showFromDir(dir: File?): String? {
         if (dir == null) return null
-        val m = SEASON_DIR.find(dir.name)
-        val name = if (m != null) clean(m.groupValues[1]) else clean(dir.name)
+        val m = season(dir.name)
+        val name = if (m != null) m.first else clean(dir.name)
         return if (name.isBlank()) dir.parentFile?.let { clean(it.name) } else name
     }
 
@@ -165,17 +243,23 @@ object Scanner {
     private fun build(files: List<Pair<File, Long>>, vol: File?, free: Long): Library {
         val movies = ArrayList<Movie>()
         val eps = LinkedHashMap<String, MutableList<Pair<String, Episode>>>()
+        val folders = files.groupBy({ it.first.parent }, { it.first.nameWithoutExtension })
         for ((f, t) in files) {
-            val p = Names.parse(f)
+            val p = Names.parse(f, folders[f.parent].orEmpty())
             if (p.show != null) {
-                eps.getOrPut(norm(p.show)) { mutableListOf() }.add(p.show to Episode(p.season, p.episode, p.epTitle, f, t))
+                eps.getOrPut(norm(p.show)) { mutableListOf() }.add(p.show to Episode(p.season, p.episode, p.epTitle, f, t, counted = p.season > 0 || p.episode > 0))
             } else {
                 movies.add(Movie(p.movieTitle ?: f.nameWithoutExtension, p.year, f, t, Names.isUhd(f.path)))
             }
         }
         val shows = eps.values.map { list ->
             val name = list.groupingBy { it.first }.eachCount().maxByOrNull { it.value }!!.key
-            Show(name, list.map { it.second }.sortedWith(compareBy({ it.season }, { it.number })))
+            // specials without a number get the next free one, and all specials come after the last season
+            var n = list.filter { it.second.season == 0 }.maxOfOrNull { it.second.number } ?: 0
+            val all = list.map { it.second }.sortedBy { it.title ?: "" }.map { e ->
+                if (e.counted) e else Episode(0, ++n, e.title, e.file, e.added, counted = false)
+            }
+            Show(name, all.sortedWith(compareBy({ if (it.season == 0) Int.MAX_VALUE else it.season }, { it.number }, { it.file.name })))
         }
         return Library(movies.sortedBy { it.title.lowercase() }, shows.sortedBy { it.title.lowercase() }, vol, free)
     }

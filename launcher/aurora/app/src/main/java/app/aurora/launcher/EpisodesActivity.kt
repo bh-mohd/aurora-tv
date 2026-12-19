@@ -74,7 +74,7 @@ class EpisodesActivity : ComponentActivity() {
             listener(onSuccess = { _, r -> (r.drawable as? BitmapDrawable)?.bitmap?.let { b -> lifecycleScope.launch(Dispatchers.Default) { Frost.set(b) } } })
         } else Backdrop.compose(null, accent).also { bg.setImageBitmap(it); Frost.set(it) }
 
-        val seasons = show.episodes.map { it.season }.distinct().sorted()
+        val seasons = show.episodes.map { it.season }.distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }   // specials last
         seasonAdapter = SeasonAdapter(seasons)
         seasonsRv.layoutManager = LinearLayoutManager(this, RecyclerView.HORIZONTAL, false)
         seasonsRv.adapter = seasonAdapter
@@ -92,13 +92,15 @@ class EpisodesActivity : ComponentActivity() {
         episodesRv.adapter?.let { it.notifyItemRangeChanged(0, it.itemCount) }
     }
 
+    private fun seasonName(s: Int) = if (s == 0) "Specials" else "Season $s"
+
     private fun showSeason(s: Int, focus: Episode? = null) {
         if (s != current) {
             current = s
             seasonAdapter.selected = s
             seasonAdapter.notifyItemRangeChanged(0, seasonAdapter.itemCount)
             val eps = show.episodes.filter { it.season == s }
-            seasonInfo.text = "Season $s  ·  ${eps.size} episode${if (eps.size > 1) "s" else ""}"
+            seasonInfo.text = "${seasonName(s)}  ·  ${eps.size} episode${if (eps.size > 1) "s" else ""}"
             val adapter = EpisodeAdapter(eps)
             episodesRv.adapter = adapter
             seasonJob?.cancel()
@@ -137,7 +139,7 @@ class EpisodesActivity : ComponentActivity() {
 
         override fun onBindViewHolder(h: VH, pos: Int) {
             val s = seasons[pos]
-            h.tv.text = "Season $s"
+            h.tv.text = seasonName(s)
             h.tv.isSelected = s == selected
             h.tv.setOnFocusChangeListener { _, has -> if (has) showSeason(s) }
             h.tv.setOnClickListener { showSeason(s); episodesRv.post { episodesRv.getChildAt(0)?.requestFocus() } }
@@ -174,7 +176,7 @@ class EpisodesActivity : ComponentActivity() {
 
         override fun onBindViewHolder(h: VH, pos: Int) {
             val e = eps[pos]
-            val m = meta[e.number]
+            val m = if (e.counted) meta[e.number] else null
             val p = Progress.get(this@EpisodesActivity, e.file.path)
             h.num.text = "%02d".format(e.number)
             h.title.text = m?.name ?: e.title ?: "Episode ${e.number}"
