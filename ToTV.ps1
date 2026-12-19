@@ -820,6 +820,7 @@ function ExtOf([string]$name) { return [IO.Path]::GetExtension($name).TrimStart(
 
 function Open-Folder([string]$dir, [string]$select = '', [string]$note = '') {
     $ssd.turn++   # only the latest request may fill the list
+    if ($ui.Files.Items.Count) { Note 'Opening…' } else { $ui.FilesEmpty.Text = 'Opening…' }
     Ask-Tv 'GET' ('/files?dir=' + (Enc $dir)) $null {
         param($r, $ctx)
         if ($ctx.Turn -ne $ssd.turn) { return }
