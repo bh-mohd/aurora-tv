@@ -30,33 +30,110 @@ function Clean([string]$s) {
     $s = [regex]::Replace($s, $Junk, '')
     return ($s -replace '\s+', ' ').Trim(' ', '-', [char]0x2013, ':', '(', '[', ',')
 }
-function Norm([string]$s) { return ($s.ToLower() -replace '[^a-z0-9]', '') }
+function Norm([string]$s) { return ($s.ToLower() -replace '[^\p{L}\p{N}]', '') }
 function TitleYear([string]$raw) {
     $m = [regex]::Matches($raw, '(?<!\d)(19[2-9]\d|20[0-4]\d)(?!\d)') | Where-Object { $_.Index -gt 0 } | Select-Object -Last 1
     if ($m) { return @{ Title = (Clean $raw.Substring(0, $m.Index)); Year = [int]$m.Value } }
     return @{ Title = (Clean $raw); Year = $null }
 }
-$SeasonDir = '(?i)^(.*?)[ ._-]*(?:S|Season[ ._-]*)(\d{1,2})$'
+# Episode names. Aurora (Library.kt, object Names) has the same rules and explains them: change both together,
+# or a show is sent as one thing and shown as another.
+$Rx = @{
+    SE      = '(?i)(?:^|[ ._\-\[(])S([0-9]{1,2})[ ._-]*E([0-9]{1,4})'
+    XE      = '(?i)(?:^|[ ._\-])([0-9]{1,2})x([0-9]{2,3})(?=[ ._\-]|$)'
+    Words   = '(?i)(?:^|[ ._\-\[(])(?:Season|الموسم)[ ._-]*([0-9]{1,2})[ ._,\-]*(?:Episode|Ep|الحلقة)[ ._-]*([0-9]{1,4})(?![0-9])'
+    Special = '(?i)(?:[\[(]|[ ._]-[ ._]*)(OAD|OVA|OAV|SP|Specials?|NCOP|NCED|PV|CM|Menu)[ ._-]*([0-9]{0,2})(?:v[0-9])?(?=[\])]|[ ._]*[\[(]|$)[\])]?'
+    Boxed   = '(?i)[\[【]([0-9]{2,4})(?:-[0-9]{2,4})?(?:v[0-9])?(?:[ ._-]?(?:END|FIN))?[\]】]'
+    EpWord  = '(?i)(?:^|[ ._\-\[(])(?:(?:Episode|Ep|الحلقة|حلقة)[ ._-]*([0-9]{1,4})|E([0-9]{2,4}))(?:v[0-9])?(?![0-9A-Za-z])'
+    Dash    = '(?i)[ ._][\-–][ ._]*([0-9]{2,4})(?:v[0-9])?(?:[ ._-]?(?:END|FIN))?(?=[ ._\-\[(【]|$)'
+    NumEp   = '^([0-9]{1,2})([0-9]{2})(?=[ ._\-]|$)'
+    Starts  = '^([0-9]{1,4})(?:v[0-9])?(?=[ ._\-\[(]|$)'
+    Ends    = '^(.*[^0-9 ]) +([0-9]{2,3})$'
+    Season  = '(?i)^(?:(.*?)[ \-]+)?(?:S|Season[ \-]*|الموسم[ \-]*)([0-9]{1,2})(?=[ \-]|$)'
+    Nth     = '(?i)^(?:(.*?)[ \-]+)?([0-9]{1,2})(?:st|nd|rd|th)[ \-]+Season(?=[ \-]|$)'
+    BoxedS  = '(?i)[\[(]((?:S|Season[ ._-]*)[0-9]{1,2})[\])]'
+    SpShow  = '(?i)^(.*?)[ \-]+(OVA|OAD|OAV|Specials?)$'
+    Year    = '(?<![0-9])(19[2-9][0-9]|20[0-4][0-9])(?![0-9])'
+}
+$NotEpisodes = 264, 265, 480, 576, 720, 1080, 1440, 2160
+# "Haikyuu!! 2nd Season" or "Show.S02.1080p" -> the show's name and the season; nothing when no season is named
+function SeasonOf([string]$raw) {
+    $s = Clean ([regex]::Replace($raw, $Rx.BoxedS, ' $1 '))
+    $m = [regex]::Match($s, $Rx.Season)
+    if (-not $m.Success) { $m = [regex]::Match($s, $Rx.Nth) }
+    if ($m.Success) { return @{ Show = (Clean $m.Groups[1].Value); Season = [int]$m.Groups[2].Value } }
+}
 function ShowFromDir($dir) {
     if (-not $dir) { return '' }
-    $m = [regex]::Match($dir.Name, $SeasonDir)
-    $n = if ($m.Success) { Clean $m.Groups[1].Value } else { Clean $dir.Name }
+    $m = SeasonOf $dir.Name
+    $n = if ($m) { $m.Show } else { Clean $dir.Name }
     if (-not $n -and $dir.Parent) { $n = Clean $dir.Parent.Name }
     return $n
 }
+function Number($m) { if ($m.Groups[1].Success) { return [int]$m.Groups[1].Value }; return [int]$m.Groups[2].Value }
+function Is-Year([int]$n) { return $n -ge 1920 -and $n -le 2049 }
+# what stands before the episode number: the show, and its season when the name or the folder gives one
+function Before([string]$before, $dir) {
+    $name = Clean $before
+    if (-not $name) { $b = [regex]::Matches($before, '\[([^\]]*)\]'); if ($b.Count -gt 1) { $name = Clean $b[$b.Count - 1].Groups[1].Value } }   # [Group][Show][01]
+    $own = SeasonOf $before; if (-not $own) { $own = SeasonOf $name }
+    $show = if ($own) { $own.Show } else { $name }
+    if (-not $show) { $show = ShowFromDir $dir }
+    $season = if ($own) { $own.Season } else { $d = SeasonOf $dir.Name; if ($d) { $d.Season } else { $null } }
+    return @{ Show = $show; Season = $season }
+}
+function Ep([string]$show, [int]$season, [int]$episode) { return @{ Kind = 'show'; Show = $show; Season = $season; Episode = $episode } }
 function Parse([IO.FileInfo]$f) {
     $base = [IO.Path]::GetFileNameWithoutExtension($f.Name)
-    $se = [regex]::Match($base, '(?i)(?:^|[ ._\-\[(])S(\d{1,2})[ ._-]*E(\d{1,3})')
-    if (-not $se.Success) { $se = [regex]::Match($base, '(?i)(?:^|[ ._\-])(\d{1,2})x(\d{2,3})(?=[ ._\-]|$)') }
-    if ($se.Success) {
+    foreach ($k in 'SE', 'XE', 'Words') {
+        $se = [regex]::Match($base, $Rx[$k])
+        if (-not $se.Success) { continue }
         $show = Clean $base.Substring(0, $se.Index)
         if (-not $show) { $show = ShowFromDir $f.Directory }
-        return @{ Kind = 'show'; Show = $show; Season = [int]$se.Groups[1].Value; Episode = [int]$se.Groups[2].Value }
+        if ($show) { return Ep $show ([int]$se.Groups[1].Value) ([int]$se.Groups[2].Value) }
+        break
     }
-    $sd = [regex]::Match($f.Directory.Name, $SeasonDir)
-    $num = [regex]::Match($base, '^(\d{1,2})(\d{2})(?=[ ._\-]|$)')
-    if ($sd.Success -and $num.Success) {
-        return @{ Kind = 'show'; Show = (ShowFromDir $f.Directory); Season = [int]$sd.Groups[2].Value; Episode = [int]$num.Groups[2].Value }
+    $sd = SeasonOf $f.Directory.Name
+    $sp = [regex]::Match($base, $Rx.Special)
+    if ($sp.Success) {
+        $b = Before $base.Substring(0, $sp.Index) $f.Directory
+        if ($b.Show) { return Ep $b.Show 0 $(if ($sp.Groups[2].Value) { [int]$sp.Groups[2].Value } else { 0 }) }
+    }
+    # the number alone, written the way anime is: in brackets, after "Ep" or after a dash
+    $hit = [regex]::Matches($base, $Rx.Boxed) | Where-Object { $NotEpisodes -notcontains (Number $_) -and -not (Is-Year (Number $_)) } | Select-Object -First 1
+    if (-not $hit) { $hit = [regex]::Match($base, $Rx.EpWord); if (-not $hit.Success) { $hit = $null } }
+    if (-not $hit) { $hit = [regex]::Matches($base, $Rx.Dash) | Where-Object { -not (Is-Year (Number $_)) } | Select-Object -First 1 }
+    if ($hit -and ($sd -or -not [regex]::IsMatch($base.Substring($hit.Index + $hit.Length), $Rx.Year))) {   # a year after the number: a film
+        $b = Before $base.Substring(0, $hit.Index) $f.Directory
+        $o = [regex]::Match($b.Show, $Rx.SpShow)
+        if ($o.Success) { return Ep $o.Groups[1].Value 0 (Number $hit) }
+        if ($b.Show) { return Ep $b.Show $(if ($null -ne $b.Season) { $b.Season } else { 1 }) (Number $hit) }
+    }
+    # only a number, in a folder that names the season: "Everybody Loves Raymond S01/101 - Pilot"
+    $show = ShowFromDir $f.Directory
+    $num = [regex]::Match($base, $Rx.Starts)
+    $end = [regex]::Match((Clean $base), $Rx.Ends)
+    if ($sd) {
+        $ne = [regex]::Match($base, $Rx.NumEp)
+        if ($ne.Success -and [int]$ne.Groups[1].Value -eq $sd.Season) { return Ep $show $sd.Season ([int]$ne.Groups[2].Value) }
+        if ($num.Success) { return Ep $show $sd.Season (Number $num) }
+        if ($end.Success) { return Ep $show $sd.Season ([int]$end.Groups[2].Value) }
+    } elseif (($num.Success -or $end.Success) -and -not [regex]::IsMatch($base, $Rx.Year)) {
+        # only a number, and most files beside it are numbered too, from 1 (or 101) up
+        $folder = @(Get-ChildItem -LiteralPath $f.DirectoryName -File -ErrorAction SilentlyContinue | Where-Object { Is-Video $_ } | ForEach-Object { $_.BaseName })
+        if ($num.Success -and $show) {
+            $all = @($folder | ForEach-Object { $m = [regex]::Match($_, $Rx.Starts); if ($m.Success) { Number $m } })
+            if ($all.Count -gt 1 -and $all.Count * 2 -ge $folder.Count) {
+                $n = Number $num
+                if ($all -contains 1) { return Ep $show 1 $n }
+                if ($all -contains 101 -and $n -gt 100) { return Ep $show ([math]::Floor($n / 100)) ($n % 100) }
+            }
+        }
+        if ($end.Success) {
+            $name = Norm $end.Groups[1].Value
+            $all = @($folder | ForEach-Object { $m = [regex]::Match((Clean $_), $Rx.Ends); if ($m.Success -and (Norm $m.Groups[1].Value) -eq $name) { [int]$m.Groups[2].Value } })
+            if ($all.Count -gt 1 -and $all -contains 1) { return Ep $end.Groups[1].Value.Trim(' ', '-') 1 ([int]$end.Groups[2].Value) }
+        }
     }
     $ty = TitleYear $base
     if (-not $ty.Title -or -not $ty.Year) {
@@ -68,6 +145,7 @@ function Parse([IO.FileInfo]$f) {
     return @{ Kind = 'movie'; Title = $ty.Title; Year = $ty.Year }
 }
 function Describe($info) {
+    if ($info.Kind -eq 'show' -and $info.Season -eq 0) { return "$($info.Show)  ·  Special$(if ($info.Episode) { " $($info.Episode)" })" }
     if ($info.Kind -eq 'show') { return ('{0}  ·  S{1:D2} E{2:D2}' -f $info.Show, $info.Season, $info.Episode) }
     if ($info.Year) { return "$($info.Title) ($($info.Year))" }
     return $info.Title
@@ -133,19 +211,20 @@ function Plan-Destination($info, [string[]]$existing) {
     }
     $n = Norm $info.Show
     $s2 = '{0:D2}' -f $info.Season
+    # folders like "Haikyuu!! 2nd Season" or "Everybody Loves Raymond S01" right inside Movies
+    $seasons = @(foreach ($d in $existing) { $m = SeasonOf $d; if ($m -and (Norm $m.Show) -eq $n) { @{ Dir = $d; Season = $m.Season; Show = $m.Show } } })
+    foreach ($e in $seasons) { if ($e.Season -eq $info.Season) { return "Movies/$($e.Dir)" } }
     $showDir = $existing | Where-Object { (Norm $_) -eq $n } | Select-Object -First 1
     if ($showDir) {
-        foreach ($d in (Remote-List "Movies/$showDir")) { $m = [regex]::Match($d, $SeasonDir); if ($m.Success -and [int]$m.Groups[2].Value -eq $info.Season) { return "Movies/$showDir/$d" } }
-        return "Movies/$showDir/$showDir S$s2"
-    }
-    foreach ($d in $existing) {
-        $m = [regex]::Match($d, $SeasonDir)
-        if ($m.Success -and (Norm (Clean $m.Groups[1].Value)) -eq $n) {
-            $prefix = $m.Groups[1].Value.TrimEnd(' ', '.', '-', '_')
-            foreach ($e in $existing) { $m2 = [regex]::Match($e, $SeasonDir); if ($m2.Success -and (Norm (Clean $m2.Groups[1].Value)) -eq $n -and [int]$m2.Groups[2].Value -eq $info.Season) { return "Movies/$e" } }
-            return "Movies/$prefix S$s2"
+        foreach ($d in (Remote-List "Movies/$showDir")) { $m = SeasonOf $d; if ($m -and $m.Season -eq $info.Season) { return "Movies/$showDir/$d" } }
+        # season 1 lying loose in the show's folder: the rest of it goes there too
+        if ($info.Season -le 1) {
+            $r = Api 'GET' ('/files?dir=' + (Enc "Movies/$showDir"))
+            if ($r.Code -eq 200 -and @($r.Json.items | Where-Object { -not $_.dir -and $VideoExt -contains ([IO.Path]::GetExtension($_.name).TrimStart('.').ToLower()) }).Count) { return "Movies/$showDir" }
         }
+        return "Movies/$showDir/$($info.Show) S$s2"
     }
+    if ($seasons.Count) { return "Movies/$($seasons[0].Show) S$s2" }
     return "Movies/$($info.Show)/$($info.Show) S$s2"
 }
 
