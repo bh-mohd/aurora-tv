@@ -7,6 +7,9 @@ Pause, resume (also after closing), retry, remove, and an optional move to the R
 The window stays open after sending; dropping more files on the icon adds to the same window, and it reconnects by itself
 when the TV was off. The **SSD files** tab shows what is on the SSD, with rename and delete inside `Movies` (needs the matching Aurora).
 
-- `ToTV.ps1`: the app (PowerShell + WPF). `ToTV.vbs` starts it without a console window.
-- `Install-ToTV.ps1`: makes the icon and the desktop and Send to shortcuts.
+Open **To TV** in this folder (or on the desktop); the scripts behind it are in `app/`.
+On a new PC, run `app/Install-ToTV.ps1` once to make the shortcuts.
+
+- `app/ToTV.ps1`: the app (PowerShell + WPF). `app/ToTV.vbs` starts it without a console window.
+- `app/Install-ToTV.ps1`: makes the icon and the desktop and Send to shortcuts.
 - The first time, the TV shows a 6-digit code to pair the PC. The pairing key is saved in `%APPDATA%\ToTV\config.json`, not here.

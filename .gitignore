@@ -1,2 +1,4 @@
 # keeps nothing personal: the pairing key lives in %APPDATA%\ToTV
 *.log
+# shortcuts hold this PC's paths; the installer makes them
+*.lnk

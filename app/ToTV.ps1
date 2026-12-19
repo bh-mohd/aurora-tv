@@ -295,7 +295,10 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, Mic
 Add-Type -Namespace ToTV -Name Native -MemberDefinition @'
 [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);
+[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);
 '@
+# its own app for the taskbar, so it shows To TV's icon and not PowerShell's
+[void][ToTV.Native]::SetCurrentProcessExplicitAppUserModelID('ToTV.App')
 
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -524,7 +527,7 @@ $win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $x
 $ui = @{}
 foreach ($n in 'Led', 'Sub', 'SendTab', 'SsdTab', 'SendTools', 'SsdTools', 'SendView', 'SsdView', 'RenameBtn', 'DeleteBtn', 'RefreshBtn', 'UpBtn', 'Crumbs', 'Files', 'FilesEmpty', 'SsdNote', 'Bottom', 'CancelText',
     'Ask', 'AskTitle', 'AskText', 'AskInput', 'AskExt', 'AskBox', 'AskNo', 'AskYes', 'AddFilesBtn', 'AddFolderBtn', 'PairPanel', 'CodeBox', 'PairBtn', 'Rows', 'DropHint', 'DoneCol', 'LeftCol', 'TotalFill', 'Status', 'RecycleBox', 'PauseBtn', 'PauseIcon', 'PauseText', 'CancelBtn') { $ui[$n] = $win.FindName($n) }
-$ico = Join-Path $PSScriptRoot 'ToTV.ico'; if (Test-Path $ico) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create((New-Object Uri $ico)) }
+$ico = Join-Path $PSScriptRoot 'icon.ico'; if (Test-Path $ico) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create((New-Object Uri $ico)) }
 $ui.RecycleBox.IsChecked = [bool]$cfg.recycle
 
 # Windows 11: its own Mica material behind the window, dark mode, rounded corners
