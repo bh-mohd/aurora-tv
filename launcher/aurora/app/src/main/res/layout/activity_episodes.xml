@@ -26,12 +26,12 @@
             android:textColor="@color/text_dim" android:fontVariationSettings="'wght' 600" />
 
         <androidx.recyclerview.widget.RecyclerView android:id="@+id/seasons"
-            android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="26dp"
-            android:paddingStart="48dp" android:paddingEnd="48dp" android:paddingTop="4dp" android:paddingBottom="4dp"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="20dp"
+            android:paddingStart="48dp" android:paddingEnd="48dp" android:paddingTop="6dp" android:paddingBottom="4dp"
             android:clipToPadding="false" android:clipChildren="false" android:overScrollMode="never" />
 
         <TextView android:id="@+id/seasonInfo" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_marginStart="48dp" android:layout_marginTop="22dp" android:textSize="13.5sp"
+            android:layout_marginStart="48dp" android:layout_marginTop="14dp" android:textSize="13.5sp"
             android:fontVariationSettings="'wght' 700" />
 
         <androidx.recyclerview.widget.RecyclerView android:id="@+id/episodes"

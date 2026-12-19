@@ -16,13 +16,14 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import coil.dispose
 import coil.load
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A show's seasons as glass tabs, and its episodes as cards with stills, progress and "Up next". */
+/** A show's seasons as poster tabs, and its episodes as spoiler-free cards with progress and "Up next". */
 class EpisodesActivity : ComponentActivity() {
 
     private lateinit var show: Show
@@ -84,6 +85,15 @@ class EpisodesActivity : ComponentActivity() {
 
         val next = nextUp(this, show)
         showSeason(next.season, focus = next)
+
+        // season cards wear the show's other posters (no spoilers): one look-up per show, then kept on disk
+        lifecycleScope.launch {
+            val map = withContext(Dispatchers.IO) { Art.seasonPosters(this@EpisodesActivity, show.key, seasons) }
+            if (!map.isNullOrEmpty()) {
+                seasonAdapter.posters = map
+                seasonAdapter.notifyItemRangeChanged(0, seasonAdapter.itemCount)
+            }
+        }
     }
 
     override fun onResume() {
@@ -131,19 +141,66 @@ class EpisodesActivity : ComponentActivity() {
 
     inner class SeasonAdapter(private val seasons: List<Int>) : RecyclerView.Adapter<SeasonAdapter.VH>() {
         var selected = -1
-        inner class VH(val tv: TextView) : RecyclerView.ViewHolder(tv)
+        /** Season number to one of the show's alternative posters, once TMDB has answered (empty without a key). */
+        var posters: Map<Int, String> = emptyMap()
+        private val accent = Palette.accent(show.key)
+
+        inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val art: View = v.findViewById(R.id.art)
+            val img: ImageView = v.findViewById(R.id.img)
+            val num: TextView = v.findViewById(R.id.num)
+            val name: TextView = v.findViewById(R.id.name)
+        }
 
         override fun getItemCount() = seasons.size
-        override fun onCreateViewHolder(p: ViewGroup, t: Int) =
-            VH((LayoutInflater.from(p.context).inflate(R.layout.item_season, p, false) as TextView).apply { frost(getDrawable(R.drawable.pill_focus)!!) })
+
+        override fun onCreateViewHolder(p: ViewGroup, t: Int): VH {
+            val v = LayoutInflater.from(p.context).inflate(R.layout.item_season, p, false)
+            val h = VH(v)
+            // until a poster arrives (or when there is none): the season number on glass tinted with the show's colour
+            val r = dp(10f).toFloat()
+            val tint = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(withAlpha(accent, 0x4D), 0x0DFFFFFF),
+            ).apply { cornerRadius = r }
+            val rim = android.graphics.drawable.GradientDrawable().apply { cornerRadius = r; setStroke(dp(1f), 0x47FFFFFF) }
+            h.art.background = FrostDrawable(h.art, r, android.graphics.drawable.LayerDrawable(arrayOf(tint, rim)))
+            h.art.clipToOutline = true
+            return h
+        }
 
         override fun onBindViewHolder(h: VH, pos: Int) {
             val s = seasons[pos]
-            h.tv.text = seasonName(s)
-            h.tv.isSelected = s == selected
-            h.tv.setOnFocusChangeListener { _, has -> if (has) showSeason(s) }
-            h.tv.setOnClickListener { showSeason(s); episodesRv.post { episodesRv.getChildAt(0)?.requestFocus() } }
-            edgeKeys(h.tv, { h.bindingAdapterPosition }, { itemCount })
+            val v = h.itemView
+            h.name.text = seasonName(s)
+            h.num.text = if (s == 0) "SP" else s.toString()
+            v.isSelected = s == selected
+            h.name.setTextColor(if (s == selected) 0xFFFFFFFF.toInt() else getColor(R.color.text_faint))
+
+            val url = posters[s]
+            if (url == null) {
+                h.img.dispose()
+                h.img.tag = null
+                h.img.setImageDrawable(null)
+                h.num.visibility = View.VISIBLE
+            } else if (h.img.tag != url || h.img.drawable == null) {
+                h.img.tag = url
+                h.num.visibility = View.VISIBLE
+                h.img.load(url) {
+                    crossfade(220)
+                    listener(onSuccess = { _, _ -> h.num.visibility = View.INVISIBLE })
+                }
+            }
+
+            v.scaleX = if (v.isFocused) 1.08f else 1f
+            v.scaleY = v.scaleX
+            v.setOnFocusChangeListener { view, has ->
+                val sc = if (has) 1.08f else 1f
+                view.animate().scaleX(sc).scaleY(sc).setDuration(230).setInterpolator(EASE).start()
+                view.elevation = if (has) 1f else 0f
+                if (has) showSeason(s)
+            }
+            v.setOnClickListener { showSeason(s); episodesRv.post { episodesRv.getChildAt(0)?.requestFocus() } }
+            edgeKeys(v, { h.bindingAdapterPosition }, { itemCount })
         }
     }
 

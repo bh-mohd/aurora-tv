@@ -235,6 +235,34 @@ object Art {
         }
     }
 
+    /**
+     * A poster for each season card, taken from the show's own other posters (not the season posters,
+     * which can give away who is still around). `seasons` is in the order the cards are shown; the
+     * first card gets the best-voted alternative, the next card the next one, wrapping round if the
+     * show has fewer posters than seasons. The list of posters is looked up once and kept on disk.
+     */
+    fun seasonPosters(c: Context, showKey: String, seasons: List<Int>): Map<Int, String>? {
+        val info = cache[showKey] ?: return null
+        val id = info.id.takeIf { it > 0 } ?: return null
+        val f = File(c.filesDir, "altposters_$id.json")
+        var paths = if (f.exists()) runCatching { JSONObject(f.readText()).optJSONArray("p") }.getOrNull()?.let { a ->
+            (0 until a.length()).map { a.getString(it) }
+        } else null
+        if (paths == null) {
+            val key = apiKey(c) ?: return null
+            // English or text-free posters only, best-voted first (TMDB already sorts them that way)
+            val a = runCatching { get(key, "tv/$id/images?include_image_language=en,null") }.getOrNull()
+                ?.optJSONArray("posters") ?: return null
+            paths = (0 until a.length()).mapNotNull { a.getJSONObject(it).str("file_path") }.distinct().take(30)
+            runCatching { f.writeText(JSONObject().put("p", org.json.JSONArray(paths)).toString()) }
+        }
+        // leave out the main poster the Home screen already shows, unless it is the only one
+        val main = info.poster?.substringAfterLast('/')
+        val alts = paths.filter { it.substringAfterLast('/') != main }.ifEmpty { paths }
+        if (alts.isEmpty()) return emptyMap()
+        return seasons.withIndex().associate { (i, s) -> s to "https://image.tmdb.org/t/p/w185${alts[i % alts.size]}" }
+    }
+
     private fun get(key: String, path: String): JSONObject? {
         val bearer = key.startsWith("eyJ")
         val url = "https://api.themoviedb.org/3/$path" + (if (bearer) "" else (if ('?' in path) "&" else "?") + "api_key=$key")
