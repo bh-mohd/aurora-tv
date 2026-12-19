@@ -100,6 +100,7 @@ class PlayerActivity : ComponentActivity() {
     private var titleKey = ""
     private val queue = ArrayList<String>()
     private var textChosen = false
+    private var audioChosen = false
     private var cuesLogged = 0
     private var recoveries = 0
     private var resumeOffer = 0L   // where you stopped last time; OK jumps there while the note shows
@@ -179,6 +180,15 @@ class PlayerActivity : ComponentActivity() {
                     diag("recovered at ${fmt(at)} (attempt $recoveries)")
                     return
                 }
+                // a fault inside the player, not the file: carry on from the same spot
+                if (pl != null && recoveries < 3 && error.errorCode == PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK) {
+                    recoveries++
+                    val at = pl.currentPosition
+                    pl.prepare()
+                    pl.seekTo(at)
+                    diag("carried on at ${fmt(at)} (attempt $recoveries)")
+                    return
+                }
                 Toast.makeText(this@PlayerActivity, "Can't play this file (${error.errorCodeName})", Toast.LENGTH_LONG).show()
             }
         })
@@ -205,6 +215,7 @@ class PlayerActivity : ComponentActivity() {
         handler.removeCallbacks(showOpening)
         handler.postDelayed(showOpening, 10_000)   // only if it still has not started after 10 s
         textChosen = false
+        audioChosen = false
         cuesLogged = 0
         recoveries = 0
         upNext = false
@@ -217,9 +228,22 @@ class PlayerActivity : ComponentActivity() {
         nextBtn.visibility = if (queue.isNotEmpty()) View.VISIBLE else View.GONE
         titleKey = when (val it = Current.library?.byPath?.get(p)) { is Episode -> it.show.key; is Movie -> it.key; else -> "file:$p" }
 
+        resumeOffer = start
+        startAt = 0L
+        // whatever played before stops here; the subtitle files are read off the screen's thread (some are huge)
+        player?.run { stop(); clearMediaItems() }
+        Thread {
+            val item = runCatching { prepareItem(f) }.getOrElse { MediaItem.fromUri(Uri.fromFile(f)) }
+            handler.post { if (path == p && player?.mediaItemCount == 0) open(item) }
+        }.start()
+        if (start > 0) { osd("Press OK to continue from ${fmt(start)}", 8000); osd.tag = "resume" }
+    }
+
+    /** The film with the subtitle files next to it. */
+    private fun prepareItem(f: File): MediaItem {
         val subFiles = subtitlesFor(f)
         val subs = subFiles.map { s ->
-            val src = Subs.utf8(this, s)   // non-UTF-8 files (old Arabic/Western encodings) get a UTF-8 copy
+            val src = Subs.readable(this, s)   // old Arabic/Western encodings and cluttered .ass files get a clean copy
             MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(src))
                 .setMimeType(when (s.extension.lowercase()) { "vtt" -> MimeTypes.TEXT_VTT; "ass", "ssa" -> MimeTypes.TEXT_SSA; else -> MimeTypes.APPLICATION_SUBRIP })
                 .setLanguage(guessLanguage(s.name) ?: Subs.language(src))
@@ -227,20 +251,27 @@ class PlayerActivity : ComponentActivity() {
                 .build()
         }
         diag("load ${f.name}: subtitle files = " + subFiles.joinToString { it.name }.ifBlank { "none" })
-        val item = MediaItem.Builder().setUri(Uri.fromFile(f)).setSubtitleConfigurations(subs).build()
+        return MediaItem.Builder().setUri(Uri.fromFile(f)).setSubtitleConfigurations(subs).build()
+    }
+
+    private fun open(item: MediaItem) {
         player?.apply {
-            // audio: what you chose for this show/film, else its original language (from TMDB), else the file's default
-            val audio = prefs.getString("audio:$titleKey", null) ?: Art.info(titleKey)?.lang
+            // audio: Japanese whenever the file has it (unless you picked another for this title), else what you chose
+            // for this show/film, else its original language (from TMDB), else the file's default
+            val mine = prefs.getString("audio:$titleKey", null)
+            val audio = (if (prefs.getBoolean("ownAudio:$titleKey", false)) listOf(mine, "ja") else listOf("ja", mine)) + Art.info(titleKey)?.lang
             trackSelectionParameters = trackSelectionParameters.buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT).clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                .setPreferredAudioLanguages(*listOfNotNull(audio).toTypedArray())
+                // the subtitles we'll want are on from the first frame: switching to a file that is still being read can
+                // trip the player (pickSubtitles below makes the final choice, once the tracks are known)
+                .setPreferredTextLanguages(*listOfNotNull(prefs.getString("sub:$titleKey", null)?.takeIf { prefs.getBoolean("ownSub:$titleKey", false) && it.length < 4 && it != "off" },
+                    "ar", Locale.getDefault().language, "en").distinct().toTypedArray())
+                .setPreferredAudioLanguages(*audio.filterNotNull().distinct().toTypedArray())
                 .build()
-            setMediaItem(item, 0L)   // always from the beginning; see the "press OK to continue" note
+            setMediaItem(item, startAt)   // always from the beginning; see the "press OK to continue" note
             prepare()
             playWhenReady = true
         }
-        resumeOffer = start
-        if (start > 0) { osd("Press OK to continue from ${fmt(start)}", 8000); osd.tag = "resume" }
     }
 
     /** "Show S01E05 Title.en.srt" next to "Show S01E05 Title.mkv"; in a folder with one video, every subtitle file. */
@@ -264,19 +295,37 @@ class PlayerActivity : ComponentActivity() {
 
     // ---------- automatic subtitle choice ----------
 
-    /** Your last choice first (or Off), then the TV's language, English, Arabic; full tracks beat "forced" ones. */
+    private fun isJapanese(f: Format) = f.language?.startsWith("ja") == true ||
+        ((f.language == null || f.language == C.LANGUAGE_UNDETERMINED) && Regex("""(^|[^a-z])(jap|jpn|japanese)([^a-z]|$)|日本""", RegexOption.IGNORE_CASE).containsMatchIn(f.label ?: ""))
+
+    /** A Japanese track that is only named so, without a language mark, is missed by the player's own choice. */
+    private fun pickJapanese(tracks: Tracks) {
+        if (prefs.getBoolean("ownAudio:$titleKey", false)) return
+        val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
+        if (audio.any { it.isSelected && isJapanese(it.getTrackFormat(0)) }) return
+        val g = audio.firstOrNull { isJapanese(it.getTrackFormat(0)) } ?: return
+        player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, 0)).build() }
+        diag("chose audio: ${g.getTrackFormat(0).label}")
+    }
+
+    /**
+     * Your own choice for this title first (or Off), then Arabic, the TV's language, English; full tracks beat "forced" ones.
+     * With Japanese audio it is Arabic, unless you picked something else for this title since that rule exists.
+     */
     private fun pickSubtitles(tracks: Tracks) {
         diag("tracks: " + tracks.groups.joinToString { g ->
             val f = g.getTrackFormat(0)
             "type${g.type} ${f.sampleMimeType} ${f.language ?: "-"} '${f.label ?: ""}' ok=${g.isSupported} on=${g.isSelected}"
         })
         if (info.visibility == View.VISIBLE) info.text = infoText()
+        if (!audioChosen && tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) { audioChosen = true; pickJapanese(tracks) }
         if (textChosen) return
         val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
         if (groups.isEmpty()) return
         textChosen = true
         val p = player ?: return
-        val choice = prefs.getString("sub:$titleKey", null)
+        val japanese = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO && isJapanese(it.getTrackFormat(0)) }
+        val choice = prefs.getString("sub:$titleKey", null).takeIf { !japanese || prefs.getBoolean("ownSub:$titleKey", false) }
         if (choice == "off") {
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
             return
@@ -284,13 +333,17 @@ class PlayerActivity : ComponentActivity() {
         val wanted = listOfNotNull(choice, "ar", Locale.getDefault().language, "en").distinct()
         fun rank(g: Tracks.Group): Int {
             val f = g.getTrackFormat(0)
+            val label = f.label ?: ""
+            val file = label.startsWith("from file")
+            if (choice == "file" && file) return -1
             val i = wanted.indexOf(f.language?.take(2)?.lowercase()).let { if (it >= 0) it else wanted.size }
-            val forced = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 || (f.label ?: "").contains("forced", true)
-            return i * 10 + (if (forced) 5 else 0)
+            val forced = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 || label.contains("forced", true) || label.contains("signs", true)
+            // a file you put next to the video beats a track inside it that is in none of the wanted languages
+            return i * 10 + (if (forced) 5 else 0) - (if (file) 1 else 0)
         }
         val best = groups.minByOrNull { rank(it) } ?: return
         val track = (0 until best.length).firstOrNull { best.isTrackSupported(it) } ?: return
-        selectText(best, track)
+        if (!best.isTrackSelected(track)) selectText(best, track)
         diag("chose subtitle: ${best.getTrackFormat(0).language ?: "-"} '${best.getTrackFormat(0).label ?: ""}'")
     }
 
@@ -381,7 +434,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun togglePlay() {
         val p = player ?: return
-        if (!ready && p.playbackState == Player.STATE_BUFFERING) return   // still opening: OK must not pause it before it starts
+        if (!ready && p.playerError == null) return   // still opening: OK must not pause it before it starts
         if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
         p.playWhenReady = !p.playWhenReady
         updatePlayButton()
@@ -514,7 +567,7 @@ class PlayerActivity : ComponentActivity() {
                     if (ok) {
                         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                             .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
-                        f.language?.let { prefs.edit().putString("audio:$titleKey", it).apply() }
+                        f.language?.let { prefs.edit().putString("audio:$titleKey", it).putBoolean("ownAudio:$titleKey", true).apply() }
                     }
                 }
             }
@@ -530,7 +583,7 @@ class PlayerActivity : ComponentActivity() {
         val items = ArrayList<Item>()
         items += Item("Off", null, groups.none { it.isSelected }) {
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-            prefs.edit().putBoolean("subOff", true).putString("sub:$titleKey", "off").apply()
+            prefs.edit().putBoolean("subOff", true).putString("sub:$titleKey", "off").putBoolean("ownSub:$titleKey", true).apply()
         }
         for (g in groups) {
             for (i in 0 until g.length) {
@@ -542,8 +595,10 @@ class PlayerActivity : ComponentActivity() {
                 items += Item(langName(f.language), detail, g.isTrackSelected(i)) {
                     if (ok) {
                         selectText(g, i)
-                        val e = prefs.edit().putBoolean("subOff", false)
-                        f.language?.let { e.putString("subLang", it).putString("sub:$titleKey", it) }
+                        val e = prefs.edit().putBoolean("subOff", false).putBoolean("ownSub:$titleKey", true)
+                        f.language?.let { e.putString("subLang", it) }
+                        // a file whose language is unknown is remembered as "the file"
+                        (f.language ?: if (f.label?.startsWith("from file") == true) "file" else null)?.let { e.putString("sub:$titleKey", it) }
                         e.apply()
                     }
                 }
@@ -742,7 +797,7 @@ class PlayerActivity : ComponentActivity() {
                 swallowUp = true
                 when {
                     resumeOffer > 0 && osd.tag == "resume" && osd.visibility == View.VISIBLE -> {
-                        player?.seekTo(resumeOffer)
+                        if (player?.mediaItemCount == 0) startAt = resumeOffer else player?.seekTo(resumeOffer)
                         osd("Continuing from ${fmt(resumeOffer)}", 1500)
                         // some files lose their sound after this jump on this TV; a quick pause and play restarts it
                         handler.postDelayed({ player?.let { if (it.playWhenReady) { it.pause(); it.play() } } }, 700)
@@ -802,6 +857,7 @@ class PlayerActivity : ComponentActivity() {
 
     private var loadedAt = 0L
     private var ready = false
+    private var startAt = 0L
     private var droppedTotal = 0
     /** a slow file: say so, rather than a black screen that looks stuck */
     private val showOpening = Runnable { if (!ready && osd.tag != "resume") { osd("Opening…", 30_000); osd.tag = "opening" } }
