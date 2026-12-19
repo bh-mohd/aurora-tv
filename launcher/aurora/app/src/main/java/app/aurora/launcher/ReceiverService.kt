@@ -33,7 +33,9 @@ import java.util.concurrent.Executors
  *  - A PC must pair once: the TV shows a 6-digit code, the PC sends it back and gets a long random key.
  *    Only a hash of each key is stored. Five wrong codes end the pairing attempt.
  *  - Files can be written only inside the SSD's Movies folder. An unfinished copy is kept as <name>.part
- *    so it can continue after a pause or a dropped connection; the PC can remove it, never finished files.
+ *    so it can continue after a pause or a dropped connection.
+ *  - The PC can look through the SSD, and rename or delete things inside Movies (never Movies itself, nothing
+ *    outside it, and nothing that is being watched or received).
  *  - "AURORA?" on UDP port 8091 is answered so the PC can find the TV even if its address changes.
  */
 class ReceiverService : Service() {
@@ -137,7 +139,7 @@ class ReceiverService : Service() {
 
         when {
             method == "GET" && path == "/hello" ->
-                return reply(out, 200, JSONObject().put("app", "Aurora").put("version", 1).put("ssd", Scanner.volumes(this).isNotEmpty()))
+                return reply(out, 200, JSONObject().put("app", "Aurora").put("version", 2).put("ssd", Scanner.volumes(this).isNotEmpty()))
             method == "POST" && path == "/pair/start" -> {
                 val body = readBody(input, length)
                 pairDevice = runCatching { JSONObject(body).optString("device") }.getOrDefault("").take(40).ifBlank { "your PC" }
@@ -226,6 +228,46 @@ class ReceiverService : Service() {
                 while (d != null && base != null && d.path.startsWith(base.path + "/") && d.list()?.isEmpty() == true) { d.delete(); d = d.parentFile }
                 return reply(out, 200, JSONObject().put("ok", true))
             }
+            method == "GET" && path == "/files" -> {
+                val dir = onSsd(query["dir"] ?: "Movies")?.takeIf { it.isDirectory } ?: return reply(out, 404, JSONObject().put("error", "That folder is not on the SSD"))
+                val until = System.currentTimeMillis() + 6000   // counting big folders must not hold up the list
+                val items = JSONArray()
+                dir.listFiles()?.filter { !hidden(it.name) && !it.name.endsWith(".part") }?.forEach { f ->
+                    val o = JSONObject().put("name", f.name).put("dir", f.isDirectory).put("at", f.lastModified())
+                    if (f.isDirectory) {
+                        val sum = LongArray(2)
+                        if (measure(f, sum, until)) o.put("size", sum[0]).put("files", sum[1]) else o.put("size", -1).put("files", -1)
+                    } else o.put("size", f.length())
+                    items.put(o)
+                }
+                val inside = resolve(query["dir"] ?: "Movies") != null
+                return reply(out, 200, JSONObject().put("items", items).put("editable", inside)
+                    .put("free", Scanner.volumes(this).firstOrNull()?.usableSpace ?: -1))
+            }
+            method == "POST" && (path == "/rename" || path == "/delete") -> {
+                val body = runCatching { JSONObject(readBody(input, length)) }.getOrNull() ?: return reply(out, 400, JSONObject().put("error", "bad request"))
+                val base = resolve("Movies")
+                val f = resolve(body.optString("path")) ?: return reply(out, 400, JSONObject().put("error", "Only things inside Movies can be changed"))
+                if (f.path == base?.path) return reply(out, 400, JSONObject().put("error", "The Movies folder itself can't be changed"))
+                if (!f.exists()) return reply(out, 404, JSONObject().put("error", "It is no longer on the SSD"))
+                val within = { p: String? -> p != null && (p == f.path || p.startsWith(f.path + "/")) }
+                if (within(PlayerActivity.nowPlaying)) return reply(out, 423, JSONObject().put("error", "It is playing on the TV right now"))
+                if (active.any { within(it) }) return reply(out, 423, JSONObject().put("error", "A file is being sent there right now"))
+                if (path == "/delete") {
+                    val ok = removeTree(f)
+                    main.post { onNewFiles?.invoke() }
+                    return if (ok) reply(out, 200, JSONObject().put("ok", true)) else reply(out, 500, JSONObject().put("error", "Some files could not be deleted"))
+                }
+                val name = body.optString("name").trim()
+                if (name.isEmpty() || name.startsWith(".") || name.endsWith(".") || name.length > 200 || name.any { it < ' ' || it in "\\/:*?\"<>|" })
+                    return reply(out, 400, JSONObject().put("error", "That name can't be used"))
+                val to = File(f.parentFile, name)
+                if (to.exists() && !name.equals(f.name, ignoreCase = true)) return reply(out, 409, JSONObject().put("error", "There is already something with that name"))
+                if (!f.renameTo(to)) return reply(out, 500, JSONObject().put("error", "The TV could not rename it"))
+                Progress.moved(this, f.path, to.path)   // keep "continue watching"
+                main.post { onNewFiles?.invoke() }
+                return reply(out, 200, JSONObject().put("ok", true))
+            }
             method == "POST" && path == "/rescan" -> {
                 main.post { onNewFiles?.invoke() }
                 return reply(out, 200, JSONObject().put("ok", true))
@@ -271,6 +313,48 @@ class ReceiverService : Service() {
         val v = overlay ?: return
         overlay = null
         runCatching { getSystemService(android.view.WindowManager::class.java).removeView(v) }
+    }
+
+    private fun hidden(name: String) = name.startsWith(".") || name.startsWith("$") || name == "System Volume Information" || name == "LOST.DIR"
+
+    /** A path relative to the SSD, for looking only. */
+    private fun onSsd(rel: String): File? {
+        val vol = Scanner.volumes(this).firstOrNull()?.canonicalFile ?: return null
+        val f = File(vol, rel).canonicalFile
+        if (f.path != vol.path && !f.path.startsWith(vol.path + "/")) return null
+        return f.takeIf { it.path.removePrefix(vol.path).split('/').none { n -> n.isNotEmpty() && hidden(n) } }
+    }
+
+    private class Counted(val at: Long, val bytes: Long, val files: Long, val dirs: List<File>)
+    private val counted = java.util.concurrent.ConcurrentHashMap<String, Counted>()
+
+    /**
+     * Adds up bytes and files below a folder; false when it takes too long. Asking the SSD about every file is slow,
+     * so a folder is only counted again when its own date changed (something was added, removed or renamed in it).
+     */
+    private fun measure(d: File, sum: LongArray, until: Long): Boolean {
+        val at = d.lastModified()
+        val known = counted[d.path]?.takeIf { it.at == at } ?: run {
+            var bytes = 0L
+            var files = 0L
+            var growing = false
+            val dirs = ArrayList<File>()
+            for (f in d.listFiles() ?: return true) {
+                if (System.currentTimeMillis() > until) return false
+                if (f.isDirectory) dirs.add(f) else { bytes += f.length(); files++; if (f.name.endsWith(".part")) growing = true }
+            }
+            Counted(at, bytes, files, dirs).also { if (!growing) counted[d.path] = it }
+        }
+        sum[0] += known.bytes
+        sum[1] += known.files
+        return known.dirs.all { measure(it, sum, until) }
+    }
+
+    /** Deletes a file or folder; a link is removed, never followed. */
+    private fun removeTree(f: File): Boolean {
+        var ok = true
+        if (f.isDirectory && f.canonicalPath == f.absolutePath) f.listFiles()?.forEach { if (!removeTree(it)) ok = false }
+        return f.delete() && ok
     }
 
     /** A path relative to the SSD, allowed only inside its Movies folder. */

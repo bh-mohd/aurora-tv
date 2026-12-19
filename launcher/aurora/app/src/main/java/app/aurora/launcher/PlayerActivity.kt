@@ -49,6 +49,9 @@ import kotlin.math.abs
 class PlayerActivity : ComponentActivity() {
 
     companion object {
+        /** The file on screen now, so the PC can't rename or delete it meanwhile. */
+        @Volatile var nowPlaying: String? = null
+
         fun play(c: Context, f: File, next: List<String>) {
             c.startActivity(
                 Intent(c, PlayerActivity::class.java)
@@ -195,6 +198,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun load(p: String, start: Long) {
         path = p
+        nowPlaying = p
         loadedAt = System.currentTimeMillis()
         ready = false
         droppedTotal = 0
@@ -804,10 +808,12 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (path.isNotEmpty()) nowPlaying = path
         handler.postDelayed(saver, 5000)
     }
 
     override fun onStop() {
+        nowPlaying = null
         save()
         handler.removeCallbacks(saver)
         player?.pause()

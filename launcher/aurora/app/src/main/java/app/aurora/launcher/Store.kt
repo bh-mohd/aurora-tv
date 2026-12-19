@@ -28,6 +28,14 @@ object Progress {
         prefs(c).edit().putString(path, "$pos|$dur|${System.currentTimeMillis()}").apply()
     }
 
+    /** A file or folder got a new name: its watch progress goes with it. */
+    fun moved(c: Context, from: String, to: String) {
+        val p = prefs(c)
+        val e = p.edit()
+        for ((k, v) in p.all) if (v is String && (k == from || k.startsWith("$from/"))) e.remove(k).putString(to + k.removePrefix(from), v)
+        e.apply()
+    }
+
     fun all(c: Context): List<Entry> =
         prefs(c).all.mapNotNull { (k, v) -> (v as? String)?.let { parse(k, it) } }.sortedByDescending { it.at }
 

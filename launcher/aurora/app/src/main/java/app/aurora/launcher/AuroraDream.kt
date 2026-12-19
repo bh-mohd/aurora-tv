@@ -76,7 +76,7 @@ class AuroraDream : DreamService() {
                     val show = next() ?: continue
                     show(show)
                     shown++
-                    delay(15_000)
+                    delay(40_000)   // each picture stays 40 s
                 }
                 if (shown == 0) break   // nothing has artwork (no internet yet): stop instead of spinning
             }

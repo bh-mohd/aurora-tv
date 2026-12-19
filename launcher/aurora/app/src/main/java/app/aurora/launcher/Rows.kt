@@ -14,6 +14,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import coil.dispose
 import coil.load
 import kotlinx.coroutines.CoroutineScope
 import java.io.File
@@ -85,6 +86,7 @@ class ImageBinder(private val ctx: Context, private val scope: CoroutineScope) {
             url != null -> img.load(url) { placeholder(ph); error(ph); crossfade(220) }
             thumb != null -> img.load(thumb) { placeholder(ph); crossfade(220) }
             else -> {
+                img.dispose()   // a poster still loading for the card's previous title must not land here
                 img.setImageDrawable(ph)
                 c.video?.let { Thumbs.request(ctx, it, scope) }
             }
