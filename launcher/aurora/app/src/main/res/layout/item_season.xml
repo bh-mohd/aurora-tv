@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<TextView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="8dp"
-    android:background="@drawable/pill_focus" android:textColor="@color/pill_text"
-    android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingTop="8dp" android:paddingBottom="8dp"
-    android:textSize="11.5sp" android:fontVariationSettings="'wght' 700" android:focusable="true" android:clickable="true" />
+<!-- season tab: the season's poster (or the season number on tinted glass when there is none) with its name below -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="12dp"
+    android:orientation="vertical" android:gravity="center_horizontal"
+    android:focusable="true" android:clickable="true" android:clipChildren="false">
+    <FrameLayout android:id="@+id/art" android:layout_width="66dp" android:layout_height="99dp"
+        android:foreground="@drawable/season_ring" android:duplicateParentState="true">
+        <TextView android:id="@+id/num" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:gravity="center" android:textSize="40sp" android:fontVariationSettings="'wght' 200"
+            android:letterSpacing="-0.04" android:textColor="#E6FFFFFF" android:includeFontPadding="false" />
+        <ImageView android:id="@+id/img" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleType="centerCrop" android:importantForAccessibility="no" />
+    </FrameLayout>
+    <TextView android:id="@+id/name" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp" android:textSize="10sp" android:fontVariationSettings="'wght' 700"
+        android:textColor="@color/text_faint" android:singleLine="true" />
+</LinearLayout>

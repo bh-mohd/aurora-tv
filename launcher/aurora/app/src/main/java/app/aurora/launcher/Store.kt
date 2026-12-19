@@ -235,6 +235,30 @@ object Art {
         }
     }
 
+    /**
+     * Poster art for each season of a show (season number to URL), from one look-up of the show.
+     * Cached on disk; looked up again (at most once a day) when the library has a season the cache lacks.
+     */
+    fun seasonPosters(c: Context, showKey: String, want: Collection<Int>): Map<Int, String>? {
+        val id = cache[showKey]?.id?.takeIf { it > 0 } ?: return null
+        val f = File(c.filesDir, "seasons_$id.json")
+        fun parse(o: JSONObject): Map<Int, String> {
+            val a = o.optJSONArray("seasons") ?: return emptyMap()
+            return (0 until a.length()).map { a.getJSONObject(it) }
+                .mapNotNull { j -> j.str("poster_path")?.let { j.optInt("season_number") to "https://image.tmdb.org/t/p/w185$it" } }
+                .toMap()
+        }
+        val old = if (f.exists()) runCatching { parse(JSONObject(f.readText())) }.getOrNull() else null
+        val stale = old == null || (!old.keys.containsAll(want) && System.currentTimeMillis() - f.lastModified() > 86_400_000L)
+        if (!stale) return old
+        val key = apiKey(c) ?: return old
+        val j = runCatching { get(key, "tv/$id") }.getOrNull() ?: return old
+        // keep only the season list: the rest of the reply is not needed
+        val slim = JSONObject().put("seasons", j.optJSONArray("seasons") ?: org.json.JSONArray())
+        runCatching { f.writeText(slim.toString()) }
+        return parse(slim)
+    }
+
     private fun get(key: String, path: String): JSONObject? {
         val bearer = key.startsWith("eyJ")
         val url = "https://api.themoviedb.org/3/$path" + (if (bearer) "" else (if ('?' in path) "&" else "?") + "api_key=$key")
