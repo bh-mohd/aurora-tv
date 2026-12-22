@@ -49,7 +49,6 @@ class MainActivity : ComponentActivity(), CardListener {
     private lateinit var titleV: TextView
     private lateinit var logoV: ImageView
     private lateinit var metaV: TextView
-    private lateinit var synV: TextView
     private lateinit var buttons: View
     private lateinit var primaryText: TextView
     private lateinit var primaryProg: ProgressBar
@@ -85,7 +84,7 @@ class MainActivity : ComponentActivity(), CardListener {
         rowsRv = findViewById(R.id.rows)
         bgA = findViewById(R.id.bgA); bgB = findViewById(R.id.bgB)
         hero = findViewById(R.id.hero); tags = findViewById(R.id.tags)
-        titleV = findViewById(R.id.title); logoV = findViewById(R.id.logo); metaV = findViewById(R.id.meta); synV = findViewById(R.id.synopsis)
+        titleV = findViewById(R.id.title); logoV = findViewById(R.id.logo); metaV = findViewById(R.id.meta)
         buttons = findViewById(R.id.buttons)
         primaryText = findViewById(R.id.primaryText); primaryProg = findViewById(R.id.primaryProg)
         primaryLeft = findViewById(R.id.primaryLeft); secondary = findViewById(R.id.secondary)
@@ -179,6 +178,8 @@ class MainActivity : ComponentActivity(), CardListener {
                 credit.visibility = View.VISIBLE
                 val changed = withContext(Dispatchers.IO) { Art.fetch(this@MainActivity, lib) }
                 if (changed) {
+                    // now that TMDB has answered, two spellings of one show can be joined
+                    withContext(Dispatchers.IO) { Scanner.cached(this@MainActivity) }?.let { library = it; Current.library = it; show(it) }
                     refreshImages()
                     lastHeroCard?.let { hero(it) }
                 }
@@ -221,18 +222,19 @@ class MainActivity : ComponentActivity(), CardListener {
         val out = ArrayList<Card>()
         val seen = HashSet<Show>()
         for (e in Progress.all(this)) {
+            if (e.frac < Watch.STARTED) continue   // only opened: what you watched before it still counts
             when (val item = lib.byPath[e.path]) {
-                is Movie -> if (e.frac in 0.02f..0.95f) out += Card(
+                is Movie -> if (e.frac <= Watch.DONE) out += Card(
                     Kind.CONTINUE, "cw:${e.path}", item.title, listOfNotNull(item.year?.toString(), "Film").joinToString(" · "),
                     movie = item, progress = e.frac, corner = minutesLeft(e),
                 )
                 is Episode -> {
                     val show = item.show
                     if (!seen.add(show)) continue
-                    if (e.frac in 0.02f..0.95f) out += Card(
+                    if (e.frac <= Watch.DONE) out += Card(
                         Kind.CONTINUE, "cw:${e.path}", show.title, item.label + (item.title?.let { " · $it" } ?: ""),
                         episode = item, progress = e.frac, corner = minutesLeft(e),
-                    ) else if (e.frac > 0.95f) show.next(item)?.let { n ->
+                    ) else show.next(item)?.let { n ->
                         out += Card(
                             Kind.CONTINUE, "cw:${n.file.path}", show.title, n.label + (n.title?.let { " · $it" } ?: ""),
                             episode = n, progress = 0f, corner = "Up next",
@@ -307,7 +309,6 @@ class MainActivity : ComponentActivity(), CardListener {
         hero.animate().scaleX(if (c) 0.64f else 1f).scaleY(if (c) 0.64f else 1f)
             .translationY(if (c) -dp(6f).toFloat() else 0f).setDuration(450).setInterpolator(EASE)
             .withEndAction { Frost.refresh() }.start()
-        synV.animate().alpha(if (c) 0f else 1f).setDuration(220).start()
         buttons.animate().alpha(if (c) 0f else 1f).setDuration(220).start()
     }
 
@@ -319,7 +320,6 @@ class MainActivity : ComponentActivity(), CardListener {
             addTag("App")
             setTitle(card.title, null, card.id)
             metaV.text = "Opens the app"
-            synV.text = ""
             primaryText.text = "▶  Open"
             primaryProg.visibility = View.GONE; primaryLeft.visibility = View.GONE; secondary.visibility = View.GONE
             return
@@ -350,9 +350,6 @@ class MainActivity : ComponentActivity(), CardListener {
         }
         card.episode?.let { meta += it.label }
         metaV.text = SpannableStringBuilder().apply { meta.forEachIndexed { i, p -> if (i > 0) append("   ·   "); append(p) } }
-        synV.text = art?.overview
-            ?: card.episode?.title?.let { "Episode ${card.episode.number}: $it" }
-            ?: card.video?.let { "${it.extension.uppercase()} · ${fmtBytes(it.length())}" } ?: ""
 
         secondary.visibility = View.VISIBLE
         if (card.kind == Kind.CONTINUE && card.progress > 0f) {
@@ -404,7 +401,7 @@ class MainActivity : ComponentActivity(), CardListener {
     /** Hero text fades and slides in, one line after another. */
     private fun heroIn() {
         val views = mutableListOf(tags, titleV.parent as View, metaV)
-        if (!compact) { views += synV; views += buttons }
+        if (!compact) views += buttons
         views.forEachIndexed { i, v ->
             v.animate().cancel()
             v.alpha = 0f

@@ -12,6 +12,10 @@ import java.nio.charset.CodingErrorAction
  * The player reads them as UTF-8, so lines get garbled or dropped. This makes a UTF-8 copy when needed.
  */
 object Subs {
+    /** "Show 1.en.srt" goes with "Show 1", but "Show 10.srt" does not. */
+    fun belongs(sub: String, video: String) =
+        sub.startsWith(video, ignoreCase = true) && (sub.length == video.length || !sub[video.length].isLetterOrDigit())
+
     /** The file the player should read: the original, or a UTF-8 and tidied copy of it. */
     fun readable(c: Context, f: File): File {
         val ass = isAss(f)

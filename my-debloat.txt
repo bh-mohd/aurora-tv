@@ -1,8 +1,9 @@
 # TCL G07 (Google TV 11)
 # Based on cleanyourtv examples/tcl-g07-google-tv/debloat.txt, owner's choices 2026-12-16.
-# Disabled with: pm disable-user --user 0 <package>   (never uninstalled)
-# Undo everything: restore.ps1
-# Kept on purpose: Prime Video, Google TV launcher (launcherx), setupwraith, dreamx (ambient screensaver),
+# Disabled with: pm disable-user --user 0 <package>   (the apps in this list were never uninstalled)
+# Undo: restore.ps1 turns these back on. A few other apps were uninstalled, see README.md.
+# launcherx and setupwraith are off too, since Aurora is the Home screen: restore-google-home.ps1 turns them on.
+# Kept on purpose: Prime Video, dreamx (ambient screensaver),
 # com.tcl.tv, com.tcl.tvinput, com.tcl.suspension and the rest of the reference DO NOT DISABLE block.
 
 # Batch 1: telemetry, ads, promos

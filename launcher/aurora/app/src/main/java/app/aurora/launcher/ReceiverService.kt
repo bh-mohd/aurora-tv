@@ -78,6 +78,7 @@ class ReceiverService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
 
     override fun onDestroy() {
+        stopped = true
         runCatching { server?.close() }
         runCatching { udp?.close() }
         pool.shutdownNow()
@@ -86,20 +87,30 @@ class ReceiverService : Service() {
 
     // ---------- network ----------
 
-    private fun serve() {
-        try {
-            val ss = ServerSocket(PORT)
+    @Volatile private var stopped = false
+
+    /** Runs [work] again a moment after it fails: one bad connection must not end the receiver. */
+    private fun keepRunning(work: () -> Unit) {
+        while (!stopped) {
+            runCatching(work)
+            if (!stopped) runCatching { Thread.sleep(3000) }
+        }
+    }
+
+    private fun serve() = keepRunning {
+        ServerSocket().use { ss ->
+            ss.reuseAddress = true
+            ss.bind(java.net.InetSocketAddress(PORT))
             server = ss
             while (!ss.isClosed) {
                 val s = ss.accept()
                 pool.execute { runCatching { handle(s) }; runCatching { s.close() } }
             }
-        } catch (_: Exception) { }
+        }
     }
 
-    private fun discovery() {
-        try {
-            val sock = DatagramSocket(DISCOVERY_PORT)
+    private fun discovery() = keepRunning {
+        DatagramSocket(DISCOVERY_PORT).use { sock ->
             udp = sock
             val buf = ByteArray(64)
             while (!sock.isClosed) {
@@ -110,7 +121,7 @@ class ReceiverService : Service() {
                     sock.send(DatagramPacket(reply, reply.size, p.address, p.port))
                 }
             }
-        } catch (_: Exception) { }
+        }
     }
 
     private fun local(a: java.net.InetAddress) = a.isSiteLocalAddress || a.isLoopbackAddress || a.isLinkLocalAddress
@@ -139,7 +150,7 @@ class ReceiverService : Service() {
 
         when {
             method == "GET" && path == "/hello" ->
-                return reply(out, 200, JSONObject().put("app", "Aurora").put("version", 2).put("ssd", Scanner.volumes(this).isNotEmpty()))
+                return reply(out, 200, JSONObject().put("app", "Aurora").put("version", 3).put("ssd", Scanner.volumes(this).isNotEmpty()))
             method == "POST" && path == "/pair/start" -> {
                 val body = readBody(input, length)
                 pairDevice = runCatching { JSONObject(body).optString("device") }.getOrDefault("").take(40).ifBlank { "your PC" }
@@ -183,6 +194,7 @@ class ReceiverService : Service() {
                 val part = File(f.parentFile, f.name + ".part")
                 return reply(out, 200, JSONObject().put("size", if (f.isFile) f.length() else -1)
                     .put("part", if (part.isFile) part.length() else -1)
+                    .put("tail", if (part.isFile) tail(part) else "")
                     .put("free", Scanner.volumes(this).firstOrNull()?.usableSpace ?: -1))
             }
             method == "PUT" && path == "/file" -> {
@@ -365,7 +377,18 @@ class ReceiverService : Service() {
         return if (f.path == base.path || f.path.startsWith(base.path + "/")) f else null
     }
 
-    private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun sha256(s: String) = sha256(s.toByteArray())
+    private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+
+    /** A fingerprint of the last 64 KB of an unfinished copy: the PC only continues it with the very same file. */
+    private fun tail(part: File): String = runCatching {
+        RandomAccessFile(part, "r").use { r ->
+            val b = ByteArray(minOf(r.length(), 65536L).toInt())
+            r.seek(r.length() - b.size)
+            r.readFully(b)
+            sha256(b)
+        }
+    }.getOrDefault("")
 
     private fun readLine(i: InputStream): String? {
         val sb = StringBuilder()

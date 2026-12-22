@@ -20,6 +20,9 @@ the TV backup, screenshots or the owner's Refract export. Scan every diff for th
 - Episode cards show no stills (spoilers). "Just added" has no subtitle line.
 - Any title with a Japanese track plays Japanese audio with Arabic subtitles; a manual pick for a title wins.
 - Arabic subtitles come first everywhere. Styling is shown only when an `.ass` file already has it, never invented; "Original style" turns it off.
+- Playback always starts at the beginning. A title that is only opened for a moment keeps its old place and its "watched" mark (`Watch.kt`).
+- The picture mode is remembered for each title, "Original" unless changed.
+- Season cards wear the show's other posters; holding OK on one puts the next poster there.
 - "Opening…" appears only after 10 seconds. The screensaver changes picture every 40 seconds (asked for 30 to 45).
 - To TV is plain dark with native Windows title buttons: no logo, no colours, no pink. Its window stays open after sending.
 
@@ -38,7 +41,8 @@ Ethernet is 100 Mbit (about 11 MB/s at best). The library is in `Movies/` on the
 
 - **Episode and film names:** `Names` in `Library.kt` and `$Rx`/`Parse` in `ToTV.ps1`. Change both together, then run both over the
   same list of real file names and compare. If they disagree, a show is sent as one thing and shown as another.
-- **Receiver protocol:** `ReceiverService.kt` and `ToTV.ps1` (HTTP 8090, discovery on UDP 8091, 6-digit pairing). Uploads resume from a `.part` file.
+- **Receiver protocol:** `ReceiverService.kt` and `ToTV.ps1` (HTTP 8090, discovery on UDP 8091, 6-digit pairing). Uploads resume from a `.part` file,
+  but only when the fingerprint of its last 64 KB (`tail` in `/stat`) matches the file on the PC. Without `tail` the PC starts over.
 
 ## Building and installing
 

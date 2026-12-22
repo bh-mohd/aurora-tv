@@ -64,10 +64,9 @@ class PlayerActivity : ComponentActivity() {
 
         private fun resumeAt(c: Context, path: String): Long {
             val p = Progress.get(c, path)
-            return if (p != null && p.frac in 0.02f..0.93f) p.pos else 0L
+            return if (p != null && p.frac in Watch.STARTED..Watch.DONE) p.pos else 0L
         }
 
-        private val VIDEO = setOf("mkv", "mp4", "avi", "m4v", "mov", "ts", "webm")
         private val SUB_SIZES = floatArrayOf(0.72f, 0.85f, 0.98f)
     }
 
@@ -117,6 +116,9 @@ class PlayerActivity : ComponentActivity() {
     private var cuesLogged = 0
     private var recoveries = 0
     private var resumeOffer = 0L   // where you stopped last time; OK jumps there while the note shows
+    private var before: Progress.Entry? = null   // what was remembered before this viewing
+    private var played = 0L                      // how long it has really played this time
+    private var continued = false                // you went on from the old place
     private var upNext = false
     private var swallowUp = false
     private var videoDecoder = ""
@@ -126,6 +128,8 @@ class PlayerActivity : ComponentActivity() {
 
     private val saver = object : Runnable { override fun run() { save(); handler.postDelayed(this, 5000) } }
     private val ticker = object : Runnable { override fun run() { tick(); handler.postDelayed(this, 500) } }
+    /** Paused for a while: the TV may start its screensaver again. */
+    private val letSleep = Runnable { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     private val hideControls = Runnable { setControls(false) }
     private val hideOsd = Runnable { osd.visibility = View.GONE; osd.tag = null; upNext = false; resumeOffer = 0L; showPausedPill() }
 
@@ -148,7 +152,6 @@ class PlayerActivity : ComponentActivity() {
         styled = StyledSubs(this)
         (video.videoSurfaceView?.parent as? android.view.ViewGroup)?.addView(styled, android.view.ViewGroup.LayoutParams(-1, -1))
 
-        video.resizeMode = prefs.getInt("resize", AspectRatioFrameLayout.RESIZE_MODE_FIT)
         styleSubtitles()
         buildButtons()
         seek.onSeek = { seekBy(it); bumpHide() }
@@ -171,7 +174,11 @@ class PlayerActivity : ComponentActivity() {
                 if (state == Player.STATE_ENDED) onEnded()
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { diag("play=$playWhenReady reason=$reason after ${System.currentTimeMillis() - loadedAt} ms") }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { updatePlayButton(); bumpHide(); showPausedPill() }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                updatePlayButton(); bumpHide(); showPausedPill()
+                handler.removeCallbacks(letSleep)
+                if (isPlaying) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else handler.postDelayed(letSleep, 5 * 60_000)
+            }
             override fun onTracksChanged(tracks: Tracks) = pickSubtitles(tracks)
             override fun onCues(cueGroup: CueGroup) {
                 subs.setCues(cueGroup.cues.map { tidy(it) })
@@ -237,6 +244,9 @@ class PlayerActivity : ComponentActivity() {
         cuesLogged = 0
         recoveries = 0
         upNext = false
+        before = Progress.get(this, p)
+        played = 0L
+        continued = false
         val f = File(p)
         when (val item = Current.library?.byPath?.get(p)) {
             is Episode -> { pTitle.text = item.show.title; pSub.text = item.label + (item.title?.let { "  ·  $it" } ?: "") }
@@ -245,6 +255,8 @@ class PlayerActivity : ComponentActivity() {
         }
         nextBtn.visibility = if (queue.isNotEmpty()) View.VISIBLE else View.GONE
         titleKey = when (val it = Current.library?.byPath?.get(p)) { is Episode -> it.show.key; is Movie -> it.key; else -> "file:$p" }
+        keepChoices(f)
+        video.resizeMode = prefs.getInt("resize:$titleKey", AspectRatioFrameLayout.RESIZE_MODE_FIT)
 
         resumeOffer = start
         startAt = 0L
@@ -255,6 +267,16 @@ class PlayerActivity : ComponentActivity() {
             handler.post { if (path == p && player?.mediaItemCount == 0) open(item) }
         }.start()
         if (start > 0) { osd("Press OK to continue from ${fmt(start)}", 8000); osd.tag = "resume" }
+    }
+
+    /** A show joined from two spellings: the choices made under the file's own spelling still count. */
+    private fun keepChoices(f: File) {
+        val own = "tv:" + norm(Names.parse(f).show ?: return)
+        if (own == titleKey || !titleKey.startsWith("tv:")) return
+        val e = prefs.edit()
+        for ((has, value) in listOf("ownSub" to "sub", "ownAudio" to "audio")) if (!prefs.contains("$has:$titleKey") && prefs.getBoolean("$has:$own", false))
+            e.putBoolean("$has:$titleKey", true).putString("$value:$titleKey", prefs.getString("$value:$own", null))
+        e.apply()
     }
 
     /** The film with the subtitle files next to it. */
@@ -283,7 +305,7 @@ class PlayerActivity : ComponentActivity() {
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT).clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                 // the subtitles we'll want are on from the first frame: switching to a file that is still being read can
                 // trip the player (pickSubtitles below makes the final choice, once the tracks are known)
-                .setPreferredTextLanguages(*listOfNotNull(prefs.getString("sub:$titleKey", null)?.takeIf { prefs.getBoolean("ownSub:$titleKey", false) && it.length < 4 && it != "off" && !it.startsWith("n:") },
+                .setPreferredTextLanguages(*listOfNotNull(prefs.getString("sub:$titleKey", null)?.takeIf { prefs.getBoolean("ownSub:$titleKey", false) && it != "off" && it != "file" && !it.startsWith("n:") },
                     "ar", Locale.getDefault().language, "en").distinct().toTypedArray())
                 .setPreferredAudioLanguages(*audio.filterNotNull().distinct().toTypedArray())
                 .build()
@@ -298,8 +320,8 @@ class PlayerActivity : ComponentActivity() {
         val all = f.parentFile?.listFiles() ?: return emptyList()
         val subs = all.filter { it.extension.lowercase() in setOf("srt", "vtt", "ass", "ssa") }
         val base = f.nameWithoutExtension
-        val exact = subs.filter { it.nameWithoutExtension.startsWith(base, ignoreCase = true) }
-        val chosen = if (exact.isNotEmpty()) exact else if (all.count { it.extension.lowercase() in VIDEO } == 1) subs else emptyList()
+        val exact = subs.filter { Subs.belongs(it.nameWithoutExtension, base) }
+        val chosen = if (exact.isNotEmpty()) exact else if (all.count { it.extension.lowercase() in Scanner.VIDEO } == 1) subs else emptyList()
         return chosen.sortedBy { it.name.length }
     }
 
@@ -329,6 +351,7 @@ class PlayerActivity : ComponentActivity() {
 
     /**
      * Your own choice for this title first (or Off), then Arabic, the TV's language, English; full tracks beat "forced" ones.
+     * A file that has only other languages plays without subtitles.
      * With Japanese audio it is Arabic, unless you picked something else for this title since that rule exists.
      */
     private fun pickSubtitles(tracks: Tracks) {
@@ -350,7 +373,9 @@ class PlayerActivity : ComponentActivity() {
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
             return
         }
-        val wanted = listOfNotNull(choice, "ar", Locale.getDefault().language, "en").distinct()
+        fun plain(l: String?) = l?.lowercase()?.substringBefore('-')   // "pt-br" -> "pt"
+        val wanted = listOfNotNull(choice, "ar", Locale.getDefault().language, "en").map { plain(it) }.distinct()
+        fun place(f: Format) = wanted.indexOf(plain(f.language)).let { if (it >= 0) it else wanted.size }
         fun rank(g: Tracks.Group): Int {
             val f = g.getTrackFormat(0)
             val label = f.label ?: ""
@@ -358,13 +383,19 @@ class PlayerActivity : ComponentActivity() {
             if (choice == "file" && file) return -1
             // a subtitle without a language is remembered by its number
             if (choice?.startsWith("n:") == true && noLanguage(f) && "n:${subNumber(tracks.groups, g)}" == choice) return -1
-            val i = wanted.indexOf(f.language?.take(2)?.lowercase()).let { if (it >= 0) it else wanted.size }
             val forced = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 || label.contains("forced", true) || label.contains("signs", true)
             // a file you put next to the video beats a track inside it that is in none of the wanted languages
-            return i * 10 + (if (forced) 5 else 0) - (if (file) 1 else 0)
+            val region = place(f) == 0 && choice != null && !choice.equals(f.language, true)   // you picked "pt-br", this is "pt"
+            return place(f) * 10 + (if (region) 2 else 0) + (if (forced) 5 else 0) - (if (file) 1 else 0)
         }
         val best = groups.minByOrNull { rank(it) } ?: return
         val track = (0 until best.length).firstOrNull { best.isTrackSupported(it) } ?: return
+        val f = best.getTrackFormat(0)
+        if (rank(best) >= 0 && !noLanguage(f) && place(f) == wanted.size && f.label?.startsWith("from file") != true) {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            diag("no subtitle in a language you use: off")
+            return
+        }
         if (!best.isTrackSelected(track)) selectText(best, track)
         diag("chose subtitle: ${best.getTrackFormat(0).language ?: "-"} '${best.getTrackFormat(0).label ?: ""}'")
     }
@@ -494,7 +525,6 @@ class PlayerActivity : ComponentActivity() {
         showPausedPill()
     }
 
-    /** While paused with the controls hidden, a small "Paused" pill stays on screen. */
     /** While paused with the controls hidden, a small timeline stays on screen. */
     private fun showPausedPill() {
         val paused = player?.playWhenReady == false
@@ -536,6 +566,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun tick() {
         val p = player ?: return
+        if (p.isPlaying) played += 500
         val dur = p.duration.takeIf { it > 0 } ?: 0L
         val pos = p.currentPosition
         if (controls.visibility == View.VISIBLE) {
@@ -637,7 +668,7 @@ class PlayerActivity : ComponentActivity() {
         val items = ArrayList<Item>()
         items += Item("Off", null, groups.none { it.isSelected }) {
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-            prefs.edit().putBoolean("subOff", true).putString("sub:$titleKey", "off").putBoolean("ownSub:$titleKey", true).apply()
+            prefs.edit().putString("sub:$titleKey", "off").putBoolean("ownSub:$titleKey", true).apply()
         }
         for (g in groups) {
             for (i in 0 until g.length) {
@@ -651,8 +682,7 @@ class PlayerActivity : ComponentActivity() {
                 items += Item(name, if (noLanguage(f) && number > 0) "the file doesn't say the language  ·  $detail" else detail, g.isTrackSelected(i)) {
                     if (ok) {
                         selectText(g, i)
-                        val e = prefs.edit().putBoolean("subOff", false).putBoolean("ownSub:$titleKey", true)
-                        if (!noLanguage(f)) e.putString("subLang", f.language)
+                        val e = prefs.edit().putBoolean("ownSub:$titleKey", true)
                         // without a language: remembered as "the file", or by its number inside the film
                         e.putString("sub:$titleKey", if (!noLanguage(f)) f.language else if (number == 0) "file" else "n:$number")
                         e.apply()
@@ -682,9 +712,9 @@ class PlayerActivity : ComponentActivity() {
         val cur = video.resizeMode
         fun mode(m: Int, label: String, detail: String) = Item(label, detail, cur == m) {
             video.resizeMode = m
-            prefs.edit().putInt("resize", m).apply()
+            prefs.edit().putInt("resize:$titleKey", m).apply()
         }
-        openPanel(from, "Picture", "The video always plays at the file's own resolution", listOf(
+        openPanel(from, "Picture", "For this title. The video always plays at the file's own resolution", listOf(
             mode(AspectRatioFrameLayout.RESIZE_MODE_FIT, "Original", "Whole picture, original shape (recommended)"),
             mode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, "Fill screen", "No black bars; crops the edges"),
             mode(AspectRatioFrameLayout.RESIZE_MODE_FILL, "Stretch", "Fills the screen; changes the shape"),
@@ -861,6 +891,7 @@ class PlayerActivity : ComponentActivity() {
                 swallowUp = true
                 when {
                     resumeOffer > 0 && osd.tag == "resume" && osd.visibility == View.VISIBLE -> {
+                        continued = true
                         if (player?.mediaItemCount == 0) startAt = resumeOffer else player?.seekTo(resumeOffer)
                         osd("Continuing from ${fmt(resumeOffer)}", 1500)
                         // some files lose their sound after this jump on this TV; a quick pause and play restarts it
@@ -901,8 +932,8 @@ class PlayerActivity : ComponentActivity() {
         val dur = p.duration
         if (dur <= 0 || dur == C.TIME_UNSET) return
         val pos = p.currentPosition
-        val credits = dur > 10 * 60_000 && (dur - pos <= minOf(5 * 60_000L, (dur * 0.12).toLong()) || pos >= dur * 0.93)
-        Progress.set(this, path, if (finished || credits) dur else pos, dur)
+        val keep = Watch.toSave(before?.pos ?: 0L, before?.dur ?: 0L, pos, dur, played, continued, finished) ?: return
+        Progress.set(this, path, keep, dur)
     }
 
     private fun fmt(ms: Long): String {

@@ -3,8 +3,9 @@
 - `launcher/aurora/`: Aurora, the custom Home screen (Kotlin): posters from TMDB, the video player,
   the screensaver from Refract favorites and ratings, and the receiver that the To TV app on the PC sends files to.
 - `launcher/mockups/`: the first design mockups.
-- `my-debloat.txt`: the apps that were disabled or removed.
-- `restore.ps1`: puts removed and disabled apps back.
+- `my-debloat.txt`: the apps that were disabled.
+- `restore.ps1`: turns the disabled apps back on. A few others were uninstalled instead: get
+  those from the Play Store, or install their copies from the owner's private backup with `adb install`.
 - `make-aurora-home.ps1` / `restore-google-home.ps1`: switch between Aurora and Google's Home screen.
   The scripts read the TV's address (like `192.168.1.50:5555`) from a `tv-address.txt` you create next to them.
 

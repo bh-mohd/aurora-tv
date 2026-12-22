@@ -11,8 +11,8 @@ android {
         applicationId = "app.aurora.launcher"
         minSdk = 26
         targetSdk = 30          // the TV runs Android 11
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3"
         ndk { abiFilters += "armeabi-v7a" }   // the TV is 32-bit ARM; keeps the FFmpeg decoder small
     }
     buildTypes {

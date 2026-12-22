@@ -134,12 +134,12 @@ object Thumbs {
 }
 
 /**
- * Posters, backdrops and plot text from TMDB. Only active once a key is saved in
+ * Posters, backdrops and logos from TMDB. Only active once a key is saved in
  * files/tmdb_key.txt (a v3 API key or a v4 read token). Results are cached in files/tmdb.json.
  */
 object Art {
     data class Info(
-        val poster: String?, val backdrop: String?, val overview: String?, val genre: String?,
+        val poster: String?, val backdrop: String?, val genre: String?,
         val year: Int?, val rating: Double?, val logo: String? = null, val id: Int = 0,
         val lang: String? = null,   // original language, e.g. "de" for Dark
     )
@@ -181,7 +181,7 @@ object Art {
             o.keys().forEach { k ->
                 val j = o.getJSONObject(k)
                 cache[k] = Info(
-                    j.str("poster"), j.str("backdrop"), j.str("overview"), j.str("genre"),
+                    j.str("poster"), j.str("backdrop"), j.str("genre"),
                     j.optInt("year").takeIf { it > 0 }, j.optDouble("rating").takeIf { !it.isNaN() && it > 0 },
                     j.str("logo"), j.optInt("id"), j.str("lang"),
                 )
@@ -193,7 +193,7 @@ object Art {
         val o = JSONObject()
         cache.forEach { (k, v) ->
             o.put(k, JSONObject().apply {
-                put("poster", v.poster); put("backdrop", v.backdrop); put("overview", v.overview)
+                put("poster", v.poster); put("backdrop", v.backdrop);
                 put("genre", v.genre); put("year", v.year ?: 0); put("rating", v.rating ?: 0.0); put("logo", v.logo); put("id", v.id); put("lang", v.lang)
             })
         }
@@ -239,15 +239,34 @@ object Art {
      * A poster for each season card, taken from the show's own other posters (not the season posters,
      * which can give away who is still around). `seasons` is in the order the cards are shown; the
      * first card gets the best-voted alternative, the next card the next one, wrapping round if the
-     * show has fewer posters than seasons. The list of posters is looked up once and kept on disk.
+     * show has fewer posters than seasons. Holding OK on a card picks another one, which is remembered.
      */
     fun seasonPosters(c: Context, showKey: String, seasons: List<Int>): Map<Int, String>? {
+        val alts = otherPosters(c, showKey) ?: return null
+        if (alts.isEmpty()) return emptyMap()
+        return seasons.withIndex().associate { (i, s) -> s to "https://image.tmdb.org/t/p/w185${alts[picked(c, showKey, s, i) % alts.size]}" }
+    }
+
+    /** The next poster for one season's card. */
+    fun nextSeasonPoster(c: Context, showKey: String, seasons: List<Int>, season: Int): Map<Int, String>? {
+        val n = otherPosters(c, showKey)?.size?.takeIf { it > 1 } ?: return null
+        val now = picked(c, showKey, season, seasons.indexOf(season))
+        c.getSharedPreferences("posters", Context.MODE_PRIVATE).edit().putInt("$showKey:$season", (now + 1) % n).apply()
+        return seasonPosters(c, showKey, seasons)
+    }
+
+    private fun picked(c: Context, showKey: String, season: Int, usual: Int) =
+        c.getSharedPreferences("posters", Context.MODE_PRIVATE).getInt("$showKey:$season", usual)
+
+    /** The show's posters without its main one. Looked up once and kept on disk; an empty answer is asked again the next day. */
+    private fun otherPosters(c: Context, showKey: String): List<String>? {
         val info = cache[showKey] ?: return null
         val id = info.id.takeIf { it > 0 } ?: return null
         val f = File(c.filesDir, "altposters_$id.json")
         var paths = if (f.exists()) runCatching { JSONObject(f.readText()).optJSONArray("p") }.getOrNull()?.let { a ->
             (0 until a.length()).map { a.getString(it) }
         } else null
+        if (paths?.isEmpty() == true && System.currentTimeMillis() - f.lastModified() > 24 * 3600_000L) paths = null
         if (paths == null) {
             val key = apiKey(c) ?: return null
             // English or text-free posters only, best-voted first (TMDB already sorts them that way)
@@ -258,9 +277,7 @@ object Art {
         }
         // leave out the main poster the Home screen already shows, unless it is the only one
         val main = info.poster?.substringAfterLast('/')
-        val alts = paths.filter { it.substringAfterLast('/') != main }.ifEmpty { paths }
-        if (alts.isEmpty()) return emptyMap()
-        return seasons.withIndex().associate { (i, s) -> s to "https://image.tmdb.org/t/p/w185${alts[i % alts.size]}" }
+        return paths.filter { it.substringAfterLast('/') != main }.ifEmpty { paths }
     }
 
     private fun get(key: String, path: String): JSONObject? {
@@ -342,7 +359,6 @@ object Art {
         return Info(
             j.str("poster_path")?.let { "https://image.tmdb.org/t/p/w342$it" },
             j.str("backdrop_path")?.let { "https://image.tmdb.org/t/p/w1280$it" },
-            j.str("overview"),
             genre,
             j.optString(if (tv) "first_air_date" else "release_date").take(4).toIntOrNull(),
             j.optDouble("vote_average").takeIf { !it.isNaN() && it > 0 },

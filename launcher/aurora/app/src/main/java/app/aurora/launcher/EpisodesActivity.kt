@@ -199,6 +199,16 @@ class EpisodesActivity : ComponentActivity() {
                 view.elevation = if (has) 1f else 0f
                 if (has) showSeason(s)
             }
+            // a poster gives something away? Holding OK puts another one there
+            v.setOnLongClickListener {
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { Art.nextSeasonPoster(this@EpisodesActivity, show.key, seasons, s) }?.let {
+                        posters = it
+                        notifyItemChanged(h.bindingAdapterPosition)
+                    }
+                }
+                true
+            }
             v.setOnClickListener { showSeason(s); episodesRv.post { episodesRv.getChildAt(0)?.requestFocus() } }
             edgeKeys(v, { h.bindingAdapterPosition }, { itemCount })
         }
@@ -238,16 +248,17 @@ class EpisodesActivity : ComponentActivity() {
             h.num.text = "%02d".format(e.number)
             h.title.text = m?.name ?: e.title ?: "Episode ${e.number}"
             val parts = ArrayList<String>()
+            if (e.last > e.number) parts += "Episodes ${e.number}–${e.last}"
             if ((m?.runtime ?: 0) > 0) parts += "${m!!.runtime} min"
             when {
-                p != null && p.frac >= 0.95f -> parts += "Watched"
-                p != null && p.frac >= 0.02f -> parts += minutesLeft(p)
+                p != null && p.frac >= Watch.DONE -> parts += "Watched"
+                p != null && p.frac >= Watch.STARTED -> parts += minutesLeft(p)
             }
             h.sub.text = parts.joinToString("  ·  ")
-            val watched = p != null && p.frac >= 0.95f
+            val watched = p != null && p.frac >= Watch.DONE
             h.badge.visibility = if (watched || e == upNext) View.VISIBLE else View.GONE
             h.badge.text = if (watched) "✓" else "Up next"
-            h.prog.visibility = if (p != null && p.frac in 0.02f..0.95f) View.VISIBLE else View.GONE
+            h.prog.visibility = if (p != null && p.frac in Watch.STARTED..Watch.DONE) View.VISIBLE else View.GONE
             h.prog.progress = ((p?.frac ?: 0f) * 1000).toInt()
             // no scene pictures (spoilers): the show's colour tints the glass instead
             val tint = android.graphics.drawable.GradientDrawable(
@@ -284,7 +295,7 @@ class EpisodesActivity : ComponentActivity() {
 fun nextUp(c: android.content.Context, s: Show): Episode {
     for (e in s.episodes) {
         val p = Progress.get(c, e.file.path)
-        if (p == null || p.frac < 0.95f) return e
+        if (p == null || p.frac < Watch.DONE) return e
     }
     return s.episodes.first()
 }

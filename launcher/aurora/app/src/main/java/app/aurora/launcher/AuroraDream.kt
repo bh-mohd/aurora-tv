@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Aurora's screensaver: slow cross-fades through your Refract favorites and 9-10 rated titles,
+ * Aurora's screensaver: slow cross-fades through your Refract favorites and everything you rated,
  * with each title's logo, a small glass label and a big thin clock. Falls back to the SSD library.
  */
 class AuroraDream : DreamService() {
