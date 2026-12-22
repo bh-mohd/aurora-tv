@@ -80,6 +80,9 @@ class MainActivity : ComponentActivity(), CardListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android opens Home while an Aurora update is still going in, cannot read its theme yet, and takes this
+        // window for a see-through one: the last app then stays drawn on top of Home. Say that it is solid.
+        if (Build.VERSION.SDK_INT >= 30) setTranslucent(false)
         setContentView(R.layout.activity_main)
         rowsRv = findViewById(R.id.rows)
         bgA = findViewById(R.id.bgA); bgB = findViewById(R.id.bgB)

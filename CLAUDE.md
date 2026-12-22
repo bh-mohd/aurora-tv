@@ -50,6 +50,10 @@ Ethernet is 100 Mbit (about 11 MB/s at best). The library is in `Movies/` on the
 - Media3 stays at 1.5.0: the FFmpeg decoder and the subtitle library are matched to it.
 - The release is signed with the PC's debug key. An update must be signed with the same key, or Android refuses it and Aurora has to be
   uninstalled first, losing watch progress. So only the owner's PC can make an update the TV accepts.
+- After every install, reopen Home (no force-stop) with
+  `am start -a android.intent.action.MAIN -c android.intent.category.HOME --activity-clear-task -n app.aurora.launcher/.Home`,
+  then open YouTube, press Home and take a screenshot. `mResumedActivity` can say Aurora while YouTube is still what is drawn;
+  `occludesParent` in `dumpsys activity activities` must be `true` for Aurora's Home.
 - Installing needs that PC on the home network, with USB debugging on at the TV. A cloud session can change and build code, not install it.
 - `ToTV.ps1` must stay UTF-8 with a BOM and work in Windows PowerShell 5.1 (variable names ignore case: `$g` hides `$G`).
 
