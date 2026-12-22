@@ -1,3 +1,4 @@
+' Only for shortcuts made before December 2026: new ones start ToTV.ps1 directly (see Install-ToTV.ps1).
 ' Starts To TV without a console window flashing. Files dropped on the shortcut arrive as arguments.
 Set sh = CreateObject("WScript.Shell")
 dir = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)

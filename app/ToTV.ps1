@@ -2,7 +2,8 @@
 # (no USB debugging), which saves them on the SSD filed like the rest of the library:
 #   episodes  ->  Movies/<Show>/<Show> S01/<file>     (an existing show's folders are reused)
 #   films     ->  Movies/<Title (Year)>/<file>
-# Subtitles go along (next to the video or in a Subs folder). Files already on the SSD are skipped.
+# Subtitles go along (next to the video or in a Subs folder). Files already on the SSD are skipped, but subtitles
+# that are new still go there; a subtitle dropped on its own goes to its video on the SSD.
 # Pausing, closing or a dropped connection keeps what arrived: sending the file again continues from there.
 # The window stays open afterwards; dropping more on the desktop icon adds to the same window.
 # The "SSD files" tab shows what is on the SSD, with rename and delete (inside Movies only).
@@ -10,7 +11,7 @@
 param([switch]$DryRun, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Paths)
 
 $ErrorActionPreference = 'Stop'
-$VideoExt = 'mkv', 'mp4', 'avi', 'm4v', 'mov', 'ts', 'm2ts', 'webm'
+$VideoExt = 'mkv', 'mp4', 'avi', 'm4v', 'mov', 'ts', 'm2ts', 'webm', 'mpg', 'mpeg', 'flv'
 $SubExt = 'srt', 'ass', 'ssa', 'vtt'
 [Net.ServicePointManager]::Expect100Continue = $false
 
@@ -39,7 +40,7 @@ function TitleYear([string]$raw) {
 # Episode names. Aurora (Library.kt, object Names) has the same rules and explains them: change both together,
 # or a show is sent as one thing and shown as another.
 $Rx = @{
-    SE      = '(?i)(?:^|[ ._\-\[(])S([0-9]{1,2})[ ._-]*E([0-9]{1,4})'
+    SE      = '(?i)(?:^|[ ._\-\[(])S([0-9]{1,2})[ ._-]*E(?:P[ ._-]*)?([0-9]{1,4})'
     XE      = '(?i)(?:^|[ ._\-])([0-9]{1,2})x([0-9]{2,3})(?=[ ._\-]|$)'
     Words   = '(?i)(?:^|[ ._\-\[(])(?:Season|الموسم)[ ._-]*([0-9]{1,2})[ ._,\-]*(?:Episode|Ep|الحلقة)[ ._-]*([0-9]{1,4})(?![0-9])'
     Special = '(?i)(?:[\[(]|[ ._]-[ ._]*)(OAD|OVA|OAV|SP|Specials?|NCOP|NCED|PV|CM|Menu)[ ._-]*([0-9]{0,2})(?:v[0-9])?(?=[\])]|[ ._]*[\[(]|$)[\])]?'
@@ -88,6 +89,9 @@ function Parse([IO.FileInfo]$f) {
     foreach ($k in 'SE', 'XE', 'Words') {
         $se = [regex]::Match($base, $Rx[$k])
         if (-not $se.Success) { continue }
+        # a film called "10x10": nothing before it, and a year after it or a folder with the same name
+        if ($k -eq 'XE' -and $se.Index -eq 0 -and -not (SeasonOf $f.Directory.Name) -and ([regex]::IsMatch($base.Substring($se.Length), $Rx.Year) -or
+            (Norm (TitleYear $f.Directory.Name).Title) -eq (Norm (Clean $base)))) { continue }
         $show = Clean $base.Substring(0, $se.Index)
         if (-not $show) { $show = ShowFromDir $f.Directory }
         if ($show) { return Ep $show ([int]$se.Groups[1].Value) ([int]$se.Groups[2].Value) }
@@ -229,6 +233,10 @@ function Plan-Destination($info, [string[]]$existing) {
 }
 
 function Is-Video($f) { return $VideoExt -contains $f.Extension.TrimStart('.').ToLower() }
+# "Show 1.en" goes with "Show 1", but "Show 10" does not
+function Belongs([string]$sub, [string]$video) {
+    return $sub.StartsWith($video, [StringComparison]::OrdinalIgnoreCase) -and ($sub.Length -eq $video.Length -or -not [char]::IsLetterOrDigit($sub[$video.Length]))
+}
 function Is-Sub($f) { return $SubExt -contains $f.Extension.TrimStart('.').ToLower() }
 
 # videos from dropped files and folders (folders are searched inside, samples skipped), in name order
@@ -256,7 +264,7 @@ function Subtitles([IO.FileInfo]$f) {
     $pick = {
         param($files)
         $subs = @($files | Where-Object { Is-Sub $_ })
-        $exact = @($subs | Where-Object { $_.BaseName.StartsWith($base, [StringComparison]::OrdinalIgnoreCase) })
+        $exact = @($subs | Where-Object { Belongs $_.BaseName $base })
         if ($exact.Count) { return $exact }
         if ($single) { return $subs }
         return @()
@@ -269,10 +277,47 @@ function Subtitles([IO.FileInfo]$f) {
     }
     $names = @{}
     foreach ($s in $found) {
-        $name = if ($s.BaseName.StartsWith($base, [StringComparison]::OrdinalIgnoreCase)) { $s.Name } else { "$base.$($s.Name)" }
+        $name = if (Belongs $s.BaseName $base) { $s.Name } else { "$base.$($s.Name)" }
         if (-not $names.ContainsKey($name)) { $names[$name] = $s }
     }
     return @($names.GetEnumerator() | ForEach-Object { @{ File = $_.Value; Name = $_.Key } })
+}
+
+# what else was dropped: subtitles that go with none of the dropped videos, and files that can't be sent
+function Collect-Rest([string[]]$items, $videos) {
+    $subs = New-Object System.Collections.Generic.List[IO.FileInfo]; $other = New-Object System.Collections.Generic.List[IO.FileInfo]
+    foreach ($p in $items) {
+        if (-not $p) { continue }
+        if (Test-Path -LiteralPath $p -PathType Container) {
+            $files = @(Get-ChildItem -LiteralPath $p -Recurse -File)
+            if (-not @($files | Where-Object { Is-Video $_ }).Count) { $files | Where-Object { Is-Sub $_ } | Sort-Object FullName | ForEach-Object { $subs.Add($_) } }
+        } elseif (Test-Path -LiteralPath $p -PathType Leaf) {
+            $f = Get-Item -LiteralPath $p
+            if (Is-Sub $f) {
+                $with = @($videos | Where-Object { $_.DirectoryName -eq $f.DirectoryName } | Where-Object { @(Subtitles $_ | ForEach-Object { $_.File.FullName }) -contains $f.FullName })
+                if (-not $with.Count) { $subs.Add($f) }
+            } elseif (-not (Is-Video $f)) { $other.Add($f) }
+        }
+    }
+    return @{ Subs = $subs; Other = $other }
+}
+# a subtitle's name without its language: "Show S01E01.ar.srt" -> "Show S01E01"
+function SubBase([IO.FileInfo]$f) { return [regex]::Replace($f.BaseName, '(?i)(?:[ ._\-]+[\[(]?(?:ar|ara|arabic|en|eng|english|forced|sdh|cc)[\])]?)+$', '') }
+function Parse-Sub([IO.FileInfo]$f) { return Parse (New-Object IO.FileInfo (Join-Path $f.DirectoryName ((SubBase $f) + $f.Extension))) }
+# the video on the SSD that a subtitle belongs to: its folder and name, or nothing
+function Find-Video([IO.FileInfo]$sub, $info, [string[]]$existing) {
+    $dir = Plan-Destination $info $existing
+    $r = Api 'GET' ('/files?dir=' + (Enc $dir))
+    if ($r.Code -ne 200) { return }
+    $videos = @($r.Json.items | Where-Object { -not $_.dir -and $VideoExt -contains ([IO.Path]::GetExtension($_.name).TrimStart('.').ToLower()) } | ForEach-Object { $_.name })
+    $base = SubBase $sub
+    foreach ($v in $videos) { if ([IO.Path]::GetFileNameWithoutExtension($v) -eq $base) { return @{ Dir = $dir; Name = $v } } }
+    foreach ($v in $videos) {
+        $i = Parse (New-Object IO.FileInfo ('C:\_ssd\' + $dir.Replace('/', '\') + '\' + $v))
+        if ($i.Kind -ne $info.Kind) { continue }
+        if ($i.Kind -eq 'show' -and $i.Season -eq $info.Season -and $i.Episode -eq $info.Episode) { return @{ Dir = $dir; Name = $v } }
+        if ($i.Kind -eq 'movie' -and (Norm $i.Title) -eq (Norm $info.Title)) { return @{ Dir = $dir; Name = $v } }
+    }
 }
 
 # ---------- dry run ----------
@@ -301,8 +346,9 @@ if (-not $isFirst) {
 Get-ChildItem -LiteralPath $inbox -File | Where-Object { $_.LastWriteTime -lt (Get-Date).AddSeconds(-30) } | Remove-Item -Force -ErrorAction SilentlyContinue
 
 # ---------- sending, in the background so the window stays smooth ----------
-# Asks the TV how much of the file it already has and continues from there. A dropped connection is
-# retried a few times; pausing or cancelling stops at the next 4 MB piece.
+# Asks the TV how much of the file it already has and continues from there, if that part really is of this file.
+# A dropped connection is retried a few times and then waits for the TV ('offline'); an error the TV reports ends it
+# after a few tries. Pausing or cancelling stops at the next 4 MB piece.
 $UploadScript = {
     param($base, $token, $file, $rel, $sync)
     [Net.ServicePointManager]::Expect100Continue = $false
@@ -312,22 +358,33 @@ $UploadScript = {
         $resp = $r.GetResponse(); $t = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd(); $resp.Close()
         return ($t | ConvertFrom-Json)
     }
+    # the last 64 KB on the TV must be the same bytes as in this file
+    function Same-File($st, $fi) {
+        if (-not $st.tail) { return $false }
+        $n = [int][math]::Min([long]$st.part, 65536L); $b = New-Object byte[] $n
+        $in = $fi.OpenRead(); $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            [void]$in.Seek([long]$st.part - $n, [IO.SeekOrigin]::Begin); $got = 0
+            while ($got -lt $n) { $k = $in.Read($b, $got, $n - $got); if ($k -le 0) { return $false }; $got += $k }
+            return ([BitConverter]::ToString($sha.ComputeHash($b)) -replace '-', '') -eq $st.tail
+        } finally { $in.Close(); $sha.Dispose() }
+    }
     $fi = New-Object IO.FileInfo $file
-    $tries = 0
+    $tries = 0; $errors = 0; $busy = 0
     try {
         while ($true) {
             if ($sync.stop) { $sync.result = $sync.stop; break }
-            $st = Call "$base/stat?path=$enc"
-            if ([long]$st.size -eq $fi.Length) { $sync.sent = $fi.Length; $sync.result = 'ok'; break }
-            $offset = if ([long]$st.part -gt 0 -and [long]$st.part -lt $fi.Length) { [long]$st.part } else { 0L }
-            $sync.sent = $offset
-            $req = [Net.HttpWebRequest]::Create("$base/file?path=$enc&offset=$offset")
-            $req.Method = 'PUT'; $req.ContentLength = $fi.Length - $offset; $req.AllowWriteStreamBuffering = $false; $req.SendChunked = $false
-            # no overall time limit (a big file takes many minutes); it gives up only when nothing moves for 2 minutes
-            $req.Timeout = [Threading.Timeout]::Infinite; $req.ReadWriteTimeout = 120000; $req.KeepAlive = $false
-            $req.ContentType = 'application/octet-stream'; $req.Headers.Add('X-Aurora-Token', $token)
             $code = 0; $msg = $null; $before = $sync.moved
             try {
+                $st = Call "$base/stat?path=$enc"
+                if ([long]$st.size -eq $fi.Length) { $sync.sent = $fi.Length; $sync.result = 'ok'; break }
+                $offset = if ([long]$st.part -gt 0 -and [long]$st.part -lt $fi.Length -and (Same-File $st $fi)) { [long]$st.part } else { 0L }
+                $sync.sent = $offset; if ($null -eq $sync.first) { $sync.first = $offset }
+                $req = [Net.HttpWebRequest]::Create("$base/file?path=$enc&offset=$offset")
+                $req.Method = 'PUT'; $req.ContentLength = $fi.Length - $offset; $req.AllowWriteStreamBuffering = $false; $req.SendChunked = $false
+                # no overall time limit (a big file takes many minutes); it gives up only when nothing moves for 2 minutes
+                $req.Timeout = [Threading.Timeout]::Infinite; $req.ReadWriteTimeout = 120000; $req.KeepAlive = $false
+                $req.ContentType = 'application/octet-stream'; $req.Headers.Add('X-Aurora-Token', $token)
                 $out = $req.GetRequestStream(); $sync.retrying = $null
                 $in = $fi.OpenRead(); [void]$in.Seek($offset, [IO.SeekOrigin]::Begin); $buf = New-Object byte[] (4MB)
                 try {
@@ -337,24 +394,35 @@ $UploadScript = {
                     }
                 } finally { $in.Close(); try { $out.Close() } catch { } }
                 if ($sync.stop) { $sync.result = $sync.stop; break }
-                try { $resp = $req.GetResponse() } catch [Net.WebException] { $resp = $_.Exception.Response; if (-not $resp) { throw } }
-                $code = [int]$resp.StatusCode
-                $msg = ((New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd() | ConvertFrom-Json).error; $resp.Close()
+                $resp = $req.GetResponse(); $code = [int]$resp.StatusCode; $resp.Close()
             } catch {
                 if ($sync.stop) { $sync.result = $sync.stop; break }
                 $msg = $_.Exception.Message
+                $e = $_.Exception; while ($e -and $e -isnot [Net.WebException]) { $e = $e.InnerException }
+                if ($e -and $e.Response) {   # the TV answered, with an error
+                    $code = [int]$e.Response.StatusCode
+                    try { $msg = ((New-Object IO.StreamReader($e.Response.GetResponseStream())).ReadToEnd() | ConvertFrom-Json).error } catch { }
+                    $e.Response.Close()
+                }
             }
             if ($code -eq 200) { $sync.result = 'ok'; break }
             if ($code -eq 507) { throw $msg }
-            if ($sync.moved -gt $before) { $tries = 0 }   # it got further: count tries again from zero
-            $tries++; if ($tries -gt 6) { throw $msg }
-            $sync.retrying = $msg
-            Start-Sleep -Seconds ([math]::Min(10, 2 * $tries))
+            if (-not (Test-Path -LiteralPath $file)) { throw 'the file is no longer on this PC' }
+            if ($code -eq 409) {   # the TV has not noticed yet that the last connection ended
+                if (++$busy -gt 20) { throw "the TV says: $msg" }; $wait = 8; $sync.retrying = 'The TV is still busy with this file, trying again…'
+            } elseif ($code -ne 0 -and $msg -ne 'upload incomplete') {
+                if (++$errors -gt 3) { throw "the TV says: $msg" }; $wait = 3; $sync.retrying = "The TV says: $msg. Trying again…"
+            } else {
+                if ($sync.moved -gt $before) { $tries = 0 }   # it got further: count tries again from zero
+                if (++$tries -gt 3) { $sync.error = "$msg"; $sync.result = 'offline'; break }
+                $wait = 2 * $tries; $sync.retrying = 'Connection dropped, trying again…'
+            }
+            for ($i = 0; $i -lt $wait * 5 -and -not $sync.stop; $i++) { Start-Sleep -Milliseconds 200 }
         }
     } catch { $sync.error = "$_"; $sync.result = 'failed' } finally { $sync.done = $true }
 }
 function Start-Upload([string]$file, [string]$rel) {
-    $sync = [hashtable]::Synchronized(@{ sent = 0L; moved = 0L; done = $false; error = $null; stop = $null; result = $null; retrying = $null })
+    $sync = [hashtable]::Synchronized(@{ sent = 0L; moved = 0L; done = $false; error = $null; stop = $null; result = $null; retrying = $null; first = $null })
     $ps = [PowerShell]::Create()
     [void]$ps.AddScript($UploadScript).AddArgument("http://$($cfg.host):$($cfg.port)").AddArgument($cfg.token).AddArgument($file).AddArgument($rel).AddArgument($sync)
     $sync.handle = $ps.BeginInvoke(); $sync.ps = $ps
@@ -366,7 +434,7 @@ function Put-Small([string]$file, [string]$rel) {
     $req = [Net.HttpWebRequest]::Create("http://$($cfg.host):$($cfg.port)/file?path=" + (Enc $rel))
     $req.Method = 'PUT'; $req.ContentLength = $bytes.Length; $req.Timeout = 15000; $req.KeepAlive = $false; $req.Headers.Add('X-Aurora-Token', $cfg.token)
     $s = $req.GetRequestStream(); $s.Write($bytes, 0, $bytes.Length); $s.Close()
-    $req.GetResponse().Close()
+    try { $req.GetResponse().Close() } catch [Net.WebException] { if ($_.Exception.Response) { throw 'the TV could not save it' }; throw }
 }
 
 # ---------- the liquid-glass window ----------
@@ -497,6 +565,7 @@ Add-Type -Namespace ToTV -Name Native -MemberDefinition @'
               <TextBox x:Name="CodeBox" Width="150" FontSize="24" Background="Transparent" Foreground="White" BorderThickness="0" CaretBrush="White" MaxLength="7" HorizontalContentAlignment="Center"/>
             </Border>
             <Button x:Name="PairBtn" Style="{StaticResource GlassButton}" Content="Pair" Margin="10,0,0,0"/>
+            <Button x:Name="NewCodeBtn" Style="{StaticResource GlassButton}" Content="New code" Margin="8,0,0,0"/>
           </StackPanel>
         </Grid>
       </Border>
@@ -605,7 +674,7 @@ Add-Type -Namespace ToTV -Name Native -MemberDefinition @'
 $win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 $ui = @{}
 foreach ($n in 'Led', 'Sub', 'SendTab', 'SsdTab', 'SendTools', 'SsdTools', 'SendView', 'SsdView', 'RenameBtn', 'DeleteBtn', 'RefreshBtn', 'UpBtn', 'Crumbs', 'Files', 'FilesEmpty', 'SsdNote', 'Bottom', 'CancelText',
-    'Ask', 'AskTitle', 'AskText', 'AskInput', 'AskExt', 'AskBox', 'AskNo', 'AskYes', 'AddFilesBtn', 'AddFolderBtn', 'PairPanel', 'CodeBox', 'PairBtn', 'Rows', 'DropHint', 'DoneCol', 'LeftCol', 'TotalFill', 'Status', 'RecycleBox', 'PauseBtn', 'PauseIcon', 'PauseText', 'CancelBtn') { $ui[$n] = $win.FindName($n) }
+    'Ask', 'AskTitle', 'AskText', 'AskInput', 'AskExt', 'AskBox', 'AskNo', 'AskYes', 'AddFilesBtn', 'AddFolderBtn', 'PairPanel', 'CodeBox', 'PairBtn', 'NewCodeBtn', 'Rows', 'DropHint', 'DoneCol', 'LeftCol', 'TotalFill', 'Status', 'RecycleBox', 'PauseBtn', 'PauseIcon', 'PauseText', 'CancelBtn') { $ui[$n] = $win.FindName($n) }
 $ico = Join-Path $PSScriptRoot 'icon.ico'; if (Test-Path $ico) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create((New-Object Uri $ico)) }
 $ui.RecycleBox.IsChecked = [bool]$cfg.recycle
 
@@ -636,7 +705,7 @@ function New-Row($job) {
     foreach ($w in 'Auto', '*', 'Auto', 'Auto') { $c = New-Object Windows.Controls.ColumnDefinition; $c.Width = (New-Object Windows.GridLengthConverter).ConvertFromString($w); $g.ColumnDefinitions.Add($c) }
     $icon = New-Object Windows.Controls.TextBlock; $icon.FontFamily = $iconFont; $icon.FontSize = 14; $icon.Width = 30; $icon.VerticalAlignment = 'Center'; $icon.Foreground = $dim; $icon.Text = Glyph 'E823'
     $sp = New-Object Windows.Controls.StackPanel; [Windows.Controls.Grid]::SetColumn($sp, 1)
-    $t = New-Object Windows.Controls.TextBlock; $t.Text = (Describe $job.Info); $t.FontSize = 14; $t.FontWeight = 'SemiBold'; $t.TextTrimming = 'CharacterEllipsis'; $t.ToolTip = $job.File.FullName
+    $t = New-Object Windows.Controls.TextBlock; $t.Text = (Describe $job.Info) + $(if ($job.Sub) { '  ·  subtitle' }); $t.FontSize = 14; $t.FontWeight = 'SemiBold'; $t.TextTrimming = 'CharacterEllipsis'; $t.ToolTip = $job.File.FullName
     $d = New-Object Windows.Controls.TextBlock; $d.FontSize = 11.5; $d.Foreground = $dim; $d.TextTrimming = 'CharacterEllipsis'; $d.Margin = '0,1,0,0'
     $bar = New-Object Windows.Controls.Grid; $bar.Height = 3; $bar.Margin = '0,7,0,0'
     $c1 = New-Object Windows.Controls.ColumnDefinition; $c1.Width = New-Object Windows.GridLength(0, 'Star')
@@ -664,25 +733,39 @@ function Set-Progress($row, [double]$f) {
 function Set-Icon($row, [string]$glyph, $brush) { $row.Icon.Text = $glyph; $row.Icon.Foreground = $brush }
 
 # ---------- the list of files ----------
-# each job: File, Info, Row, State (waiting / sending / done / skipped / failed), Dir, Rel, Sent, Old (finished in an earlier round)
+# each job: File, Info, Row, State (waiting / sending / done / skipped / failed / ignored), Sub (a subtitle on its own), Dir, Rel, Sent, Old (finished in an earlier round)
 $jobs = New-Object System.Collections.ArrayList
 $state = @{ phase = 'connect'; existing = @(); cur = $null; up = $null; paused = $false; free = -1L
             moved = 0L; samples = (New-Object System.Collections.Queue); rescanned = $false; awake = $false; finding = $false; nextFind = [DateTime]::MinValue; refresh = $false }
 
+function Add-Job([IO.FileInfo]$f, $info, [bool]$sub) {
+    $job = @{ File = $f; Info = $info; Sub = $sub; State = 'waiting'; Sent = 0L; Dir = $null; Rel = $null; Reached = -1L; Stuck = 0 }
+    $job.Row = New-Row $job
+    $job.Row.Detail.Text = "$(Fmt $f.Length)  ·  waiting"
+    [void]$jobs.Add($job)
+    return $job
+}
+# a file that didn't finish goes again, continuing from what the TV already has
+function Retry-Job($j) { $j.State = 'waiting'; $j.Old = $false; $j.Stuck = 0; Set-Icon $j.Row $G.Wait $dim; $j.Row.Detail.Text = 'waiting to continue' }
 function Add-Files([string[]]$items) {
     # a new round: files finished before stay in the list but no longer count in the totals
     if ($state.phase -eq 'done' -and -not (Pending)) { foreach ($j in $jobs) { $j.Old = $true } }
-    $have = @{}; foreach ($j in $jobs) { if ($j.State -ne 'done' -and $j.State -ne 'skipped') { $have[$j.File.FullName] = 1 } }
-    foreach ($f in (Collect $items)) {
-        if ($have.ContainsKey($f.FullName)) { continue }
-        $job = @{ File = $f; Info = (Parse $f); State = 'waiting'; Sent = 0L; Dir = $null; Rel = $null }
-        $job.Row = New-Row $job
-        $job.Row.Detail.Text = "$(Fmt $job.File.Length)  ·  waiting"
-        [void]$jobs.Add($job)
+    $have = @{}; foreach ($j in $jobs) { if ($j.State -in 'waiting', 'sending', 'failed') { $have[$j.File.FullName] = $j } }
+    $videos = Collect $items; $rest = Collect-Rest $items $videos
+    foreach ($f in @($videos) + @($rest.Subs)) {
+        $old = $have[$f.FullName]
+        if ($old) { if ($old.State -eq 'failed') { Retry-Job $old }; continue }
+        $sub = [bool](Is-Sub $f)
+        [void](Add-Job $f $(if ($sub) { Parse-Sub $f } else { Parse $f }) $sub)
+    }
+    foreach ($f in $rest.Other) {
+        $job = Add-Job $f @{ Kind = 'movie'; Title = $f.Name; Year = $null } $false
+        $job.State = 'ignored'; $job.Old = $true; Set-Icon $job.Row $G.Fail $dim; $job.Row.Detail.Text = "not sent: Aurora can't play this kind of file"
     }
     $ui.DropHint.Visibility = if ($jobs.Count) { 'Collapsed' } else { 'Visible' }
     if ($state.phase -eq 'done' -and (Pending)) { $state.phase = 'work'; $state.rescanned = $false }
 }
+
 function Pending { return [bool]($jobs | Where-Object { $_.State -eq 'waiting' -or $_.State -eq 'sending' }) }
 
 # remove one file: a file being sent stops, and the unfinished copy on the TV is removed; finished files stay on the TV
@@ -695,20 +778,22 @@ function Remove-QueueItem($job) {
 
 function Start-Pairing {
     $state.phase = 'pairing'
-    try { [void](Api 'POST' '/pair/start' @{ device = $env:COMPUTERNAME }) } catch { }
+    $asked = $true; try { [void](Api 'POST' '/pair/start' @{ device = $env:COMPUTERNAME }) } catch { $asked = $false }
+    $ui.Status.Foreground = $red; $ui.Status.Text = if ($asked) { '' } else { 'The TV is not answering. Is it on? Then press New code.' }
     $ui.PairPanel.Visibility = 'Visible'; $ui.CodeBox.Text = ''; [void]$ui.CodeBox.Focus()
     $ui.Sub.Text = 'Found your TV. Pair this PC to send files.'; $ui.Led.Fill = $amber
 }
 $ui.PairBtn.Add_Click({
     $code = ($ui.CodeBox.Text -replace '\D', '')
-    $r = Api 'POST' '/pair/confirm' @{ code = $code }
+    try { $r = Api 'POST' '/pair/confirm' @{ code = $code } } catch { $ui.Status.Text = 'The TV is not answering. Is it on? Then press New code.'; $ui.Status.Foreground = $red; return }
     if ($r.Code -eq 200 -and $r.Json.token) {
         $cfg.token = $r.Json.token; Save-Config
         $ui.PairPanel.Visibility = 'Collapsed'; $state.phase = 'ready'; $ui.Status.Text = ''
     } else {
-        $ui.Status.Text = 'That code did not match. Check the TV and try again (after 5 tries, start again).'; $ui.Status.Foreground = $red
+        $ui.Status.Text = 'That code did not match. Check the TV and try again. A code works for 2 minutes and 5 tries; New code shows another one.'; $ui.Status.Foreground = $red
     }
 })
+$ui.NewCodeBtn.Add_Click({ Start-Pairing })
 $ui.CodeBox.Add_KeyDown({ if ($_.Key -eq 'Return') { $ui.PairBtn.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent))) } })
 
 function Show-Connected {
@@ -716,11 +801,43 @@ function Show-Connected {
     $ui.Sub.Text = "Connected to Aurora  ·  $($cfg.host)$free"; $ui.Led.Fill = $green
 }
 
+# sends the subtitles of a video that the SSD doesn't have yet; gives the ones that are there now, and how many are new or failed
+function Send-Subtitles($job) {
+    $r = @{ There = @(); New = 0; Failed = 0 }
+    foreach ($s in @(Subtitles $job.File)) {
+        try {
+            $rel = "$($job.Dir)/$($s.Name)"
+            if ((Remote-Stat $rel).Size -ne $s.File.Length) { Put-Small $s.File.FullName $rel; $r.New++ }
+            $r.There += $s
+        } catch { $r.Failed++ }
+    }
+    return $r
+}
+function Say-Subtitles($r) {
+    return $(if ($r.New) { "   ·   with $($r.New) subtitle$(if ($r.New -gt 1) { 's' })" }) +
+        $(if ($r.Failed) { "   ·   $($r.Failed) subtitle$(if ($r.Failed -gt 1) { 's' }) did not send, drop the video again to retry" })
+}
+# a subtitle dropped on its own: next to its video on the SSD, with a name that Aurora pairs with it
+function Send-LooseSubtitle($job) {
+    $v = Find-Video $job.File $job.Info $state.existing
+    if (-not $v) { $job.State = 'failed'; Set-Icon $job.Row $G.Fail $red; $job.Row.Detail.Text = 'No video on the SSD goes with this subtitle'; return }
+    $base = [IO.Path]::GetFileNameWithoutExtension($v.Name)
+    $name = if (Belongs $job.File.BaseName $base) { $job.File.Name } else { "$base.$($job.File.Name)" }
+    try { Put-Small $job.File.FullName "$($v.Dir)/$name" } catch [Net.WebException] { throw } catch {
+        $job.State = 'failed'; Set-Icon $job.Row $G.Fail $red; $job.Row.Detail.Text = "Didn't finish: $($_.Exception.Message)"; return
+    }
+    $job.State = 'done'; Set-Icon $job.Row $G.Ok $green; Set-Progress $job.Row 1; $job.Row.Detail.Text = "added to $($v.Name)"
+    Recycle-Sent $job
+}
+
 function Start-Next {
     if (-not (Pending)) { return }
     if ($state.refresh) { $state.existing = @(Remote-List 'Movies'); $state.refresh = $false }   # folders were renamed or deleted
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     foreach ($job in @($jobs)) {
         if ($job.State -ne 'waiting') { continue }
+        if ($clock.ElapsedMilliseconds -gt 250) { return }   # many files that are there already: let the window breathe
+        if ($job.Sub) { Send-LooseSubtitle $job; continue }
         if (-not $job.Rel) {
             $job.Dir = Plan-Destination $job.Info $state.existing
             $job.Rel = "$($job.Dir)/$($job.File.Name)"
@@ -728,8 +845,9 @@ function Start-Next {
         $st = Remote-Stat $job.Rel
         if ($st.Free -ge 0) { $state.free = $st.Free; Show-Connected }
         if ($st.Size -eq $job.File.Length) {
-            $job.State = 'skipped'; Set-Icon $job.Row $G.Ok $dim; $job.Row.Detail.Text = 'already on the SSD'; Set-Progress $job.Row 1
-            Recycle-Sent $job
+            $job.State = 'skipped'; Set-Icon $job.Row $G.Ok $dim; $subs = Send-Subtitles $job
+            $job.Row.Detail.Text = 'already on the SSD' + (Say-Subtitles $subs); Set-Progress $job.Row 1
+            Recycle-Sent $job $subs.There
             continue
         }
         $need = $job.File.Length - [math]::Max(0L, $st.Part)
@@ -764,11 +882,10 @@ function Finish-Current {
     $job.Sent = $up.sent
     switch ($up.result) {
         'ok' {
-            $subs = @(Subtitles $job.File); $subFail = 0
-            foreach ($s in $subs) { try { Put-Small $s.File.FullName "$($job.Dir)/$($s.Name)" } catch { $subFail++ } }
+            $subs = Send-Subtitles $job
             $job.State = 'done'; Set-Icon $job.Row $G.Ok $green; Set-Progress $job.Row 1
-            $job.Row.Detail.Text = $job.Dir + $(if ($subs.Count) { "   ·   with $($subs.Count) subtitle" + $(if ($subs.Count -gt 1) { 's' }) }) + $(if ($subFail) { " ($subFail did not send)" })
-            Recycle-Sent $job $subs
+            $job.Row.Detail.Text = $job.Dir + (Say-Subtitles $subs)
+            Recycle-Sent $job $subs.There
         }
         'paused' {
             $job.State = 'waiting'; Set-Icon $job.Row $G.Pause $amber; $job.Row.Fill.Background = $win.FindResource('AuroraPaused')
@@ -778,9 +895,17 @@ function Finish-Current {
             try { [void](Api 'DELETE' ('/file?path=' + (Enc $job.Rel))) } catch { }
             $ui.Rows.Children.Remove($job.Row.Card); $jobs.Remove($job)
         }
+        { $_ -eq 'offline' -and $job.Stuck -lt 3 } {
+            # the TV went away: the file waits, and goes on by itself when the TV is back (not for ever, if it never gets further)
+            if ([long]$up.first -gt $job.Reached) { $job.Reached = [long]$up.first; $job.Stuck = 0 } else { $job.Stuck++ }
+            $job.State = 'waiting'; Set-Icon $job.Row $G.Wait $dim
+            $job.Row.Detail.Text = 'The TV is not answering. This continues by itself when it is back'
+            Go-Offline
+            break
+        }
         default {
             $job.State = 'failed'; Set-Icon $job.Row $G.Fail $red
-            $job.Row.Detail.Text = "Didn't finish: $($up.error)   ·   remove it, or drop it again to continue"
+            $job.Row.Detail.Text = "Didn't finish: $($up.error)   ·   press Retry, or drop it again, to continue"
         }
     }
     $up.ps.Dispose()
@@ -844,6 +969,7 @@ $callTimer.Add_Tick({
 # ---------- connection: the window can stay open for days, so the TV may come and go ----------
 function Go-Offline {
     $state.phase = 'connect'; $state.nextFind = [DateTime]::UtcNow.AddSeconds(5)
+    Keep-Awake $false   # waiting for the TV must not keep the PC from sleeping
     $ui.Sub.Text = "Can't find Aurora on your network, still looking…"; $ui.Led.Fill = $red
     $ui.Status.Foreground = $soft
     $ui.Status.Text = if (Pending) { 'Files are sent as soon as the TV is on and connected.' } else { 'Is the TV on and connected to your home network?' }
@@ -1079,7 +1205,7 @@ $timer.Add_Tick({
                 if ($ui.SsdTab.IsChecked) { Open-Folder $ssd.dir }
             }
             { $_ -eq 'work' -or $_ -eq 'done' } {
-                if ($state.up -and $state.up.done) { Finish-Current }
+                if ($state.up -and $state.up.done) { Finish-Current; if ($state.phase -eq 'connect') { return } }
                 if (-not $state.up -and -not $state.paused) { Start-Next }
 
                 # totals
@@ -1117,7 +1243,7 @@ $timer.Add_Tick({
                     $job = $state.cur
                     if ($state.up.stop -eq 'paused') { $job.Row.Detail.Text = 'Pausing…' }
                     elseif ($state.up.stop -ne 'cancelled') {
-                        $job.Row.Detail.Text = if ($state.up.retrying) { 'Connection dropped, trying again…' } else { "$($job.Dir)   ·   $(Fmt $state.up.sent) of $(Fmt $job.File.Length)" }
+                        $job.Row.Detail.Text = if ($state.up.retrying) { $state.up.retrying } else { "$($job.Dir)   ·   $(Fmt $state.up.sent) of $(Fmt $job.File.Length)" }
                     }
                     $ui.Status.Foreground = $soft
                     $left = if ($speed -gt 0) { '   ·   about ' + (FmtTime (($total - $processed) / $speed)) + ' left' } else { '' }
@@ -1130,7 +1256,7 @@ $timer.Add_Tick({
                     $tb.ProgressState = 'Paused'; $tb.ProgressValue = $f
                 } elseif (-not $pending) {
                     $state.samples.Clear()
-                    if ($jobs.Count -eq 0) { $ui.Status.Text = ''; $tb.ProgressState = 'None'; return }
+                    if (-not @($jobs | Where-Object { $_.State -ne 'ignored' }).Count) { $ui.Status.Text = ''; $tb.ProgressState = 'None'; return }
                     if ($state.phase -eq 'done') { return }
                     $copied = @($jobs | Where-Object { $_.State -eq 'done' -and -not $_.Old }).Count; $skipped = @($jobs | Where-Object { $_.State -eq 'skipped' -and -not $_.Old }).Count; $failed = @($jobs | Where-Object { $_.State -eq 'failed' -and -not $_.Old }).Count
                     if ($state.paused) { Set-Paused $false }
@@ -1156,8 +1282,8 @@ $win.Add_DragOver({ $_.Effects = if ($_.Data.GetDataPresent([Windows.DataFormats
 $win.Add_Drop({ $ui.SendTab.IsChecked = $true; Add-Files ($_.Data.GetData([Windows.DataFormats]::FileDrop)) })
 $ui.AddFilesBtn.Add_Click({
     $d = New-Object Microsoft.Win32.OpenFileDialog
-    $d.Title = 'Choose videos to send to the TV'; $d.Multiselect = $true
-    $d.Filter = 'Videos|' + (($VideoExt | ForEach-Object { "*.$_" }) -join ';') + '|All files|*.*'
+    $d.Title = 'Choose videos or subtitles to send to the TV'; $d.Multiselect = $true
+    $d.Filter = 'Videos and subtitles|' + (($VideoExt + $SubExt | ForEach-Object { "*.$_" }) -join ';') + '|All files|*.*'
     if ($d.ShowDialog($win)) { Add-Files $d.FileNames }
 })
 $ui.AddFolderBtn.Add_Click({
@@ -1171,8 +1297,7 @@ $ui.AddFolderBtn.Add_Click({
 })
 $ui.PauseBtn.Add_Click({
     if ($ui.PauseText.Text -eq 'Retry') {
-        # files that didn't finish go again, continuing from what the TV already has
-        foreach ($j in $jobs) { if ($j.State -eq 'failed') { $j.State = 'waiting'; $j.Old = $false; Set-Icon $j.Row $G.Wait $dim; $j.Row.Detail.Text = 'waiting to continue' } }
+        foreach ($j in $jobs) { if ($j.State -eq 'failed') { Retry-Job $j } }
         $state.phase = 'work'; $state.rescanned = $false; Set-Paused $false
     } else { Set-Paused (-not $state.paused) }
 })

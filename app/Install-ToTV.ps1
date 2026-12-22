@@ -39,11 +39,14 @@ $out.Close()
 $wsh = New-Object -ComObject WScript.Shell
 # the shortcut writer can't save into folders with non-English names (an Arabic OneDrive desktop),
 # so each shortcut is made in this folder first and then moved into place
-foreach ($lnkPath in @((Join-Path (Split-Path $dir) 'To TV.lnk'), (Join-Path ([Environment]::GetFolderPath('Desktop')) 'To TV.lnk'), (Join-Path ([Environment]::GetFolderPath('SendTo')) 'To TV.lnk'))) {
+# conhost --headless starts PowerShell without a console window flashing (VBScript, used before, is being removed from Windows)
+$places = @((Join-Path (Split-Path $dir) 'To TV.lnk'), (Join-Path ([Environment]::GetFolderPath('Desktop')) 'To TV.lnk'), (Join-Path ([Environment]::GetFolderPath('SendTo')) 'To TV.lnk'))
+$menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'To TV.lnk'; if (Test-Path -LiteralPath $menu) { $places += $menu }   # updated only if you have one
+foreach ($lnkPath in $places) {
     $tmp = Join-Path $dir 'To TV.tmp.lnk'
     $l = $wsh.CreateShortcut($tmp)
-    $l.TargetPath = "$env:WINDIR\System32\wscript.exe"
-    $l.Arguments = '"' + (Join-Path $dir 'ToTV.vbs') + '"'
+    $l.TargetPath = "$env:WINDIR\System32\conhost.exe"
+    $l.Arguments = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "' + (Join-Path $dir 'ToTV.ps1') + '"'
     $l.WorkingDirectory = $dir
     $l.IconLocation = "$ico,0"
     $l.Description = 'Drop movies or episodes here to copy them to the SSD on the TV'
