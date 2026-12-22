@@ -25,7 +25,7 @@ function Draw([int]$size) {
 }
 $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
 $images = foreach ($z in $sizes) { , (Draw $z) }
-$out = New-Object IO.BinaryWriter ([IO.File]::Create($ico))
+$bytes = New-Object IO.MemoryStream; $out = New-Object IO.BinaryWriter $bytes
 $out.Write([uint16]0); $out.Write([uint16]1); $out.Write([uint16]$sizes.Count)
 $at = 6 + 16 * $sizes.Count
 for ($n = 0; $n -lt $sizes.Count; $n++) {
@@ -34,6 +34,9 @@ for ($n = 0; $n -lt $sizes.Count; $n++) {
     $out.Write([uint32]$images[$n].Length); $out.Write([uint32]$at); $at += $images[$n].Length
 }
 foreach ($img in $images) { $out.Write([byte[]]$img) }
+$out.Flush()
+# an open To TV window keeps the icon in use: then the one that is there stays
+try { [IO.File]::WriteAllBytes($ico, $bytes.ToArray()) } catch { if (-not (Test-Path $ico)) { throw } }
 $out.Close()
 
 $wsh = New-Object -ComObject WScript.Shell
