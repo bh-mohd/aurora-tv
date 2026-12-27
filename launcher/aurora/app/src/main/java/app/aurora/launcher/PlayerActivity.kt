@@ -67,7 +67,8 @@ class PlayerActivity : ComponentActivity() {
             return if (p != null && p.frac in Watch.STARTED..Watch.DONE) p.pos else 0L
         }
 
-        private val SUB_SIZES = floatArrayOf(0.72f, 0.85f, 0.98f)
+        // Small, Medium, Large: text height as a share of the screen's, about 32, 38 and 46 of its 1080 lines
+        private val SUB_SIZES = floatArrayOf(0.030f, 0.035f, 0.043f)
     }
 
     private lateinit var video: PlayerView
@@ -858,7 +859,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun styleSubtitles() {
-        val scale = SUB_SIZES[prefs.getInt("subSize", 1).coerceIn(0, 2)]
+        val size = SUB_SIZES[prefs.getInt("subSize", 1).coerceIn(0, 2)]
         val (edge, box) = when (prefs.getInt("subLook", 0)) {
             1 -> CaptionStyleCompat.EDGE_TYPE_OUTLINE to Color.TRANSPARENT
             2 -> CaptionStyleCompat.EDGE_TYPE_NONE to 0xB3000000.toInt()
@@ -868,7 +869,7 @@ class PlayerActivity : ComponentActivity() {
             setApplyEmbeddedStyles(false)
             setApplyEmbeddedFontSizes(false)
             setStyle(CaptionStyleCompat(0xFFF8F8F2.toInt(), box, Color.TRANSPARENT, edge, 0xE6000000.toInt(), subtitleFont()))
-            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
+            setFractionalTextSize(size)
             setBottomPaddingFraction(if (controls.visibility == View.VISIBLE) 0.30f else 0.08f)
         }
     }
