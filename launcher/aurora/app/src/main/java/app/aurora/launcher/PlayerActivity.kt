@@ -713,10 +713,11 @@ class PlayerActivity : ComponentActivity() {
         fun mode(m: Int, label: String, detail: String) = Item(label, detail, cur == m) {
             video.resizeMode = m
             prefs.edit().putInt("resize:$titleKey", m).apply()
+            if (info.visibility == View.VISIBLE) info.text = infoText()
         }
-        openPanel(from, "Picture", "For this title. The video always plays at the file's own resolution", listOf(
-            mode(AspectRatioFrameLayout.RESIZE_MODE_FIT, "Original", "Whole picture, original shape (recommended)"),
-            mode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, "Fill screen", "No black bars; crops the edges"),
+        openPanel(from, "Picture", "For this title. Only Original shows the film as it was made", listOf(
+            mode(AspectRatioFrameLayout.RESIZE_MODE_FIT, "Original", "Whole film, original shape (recommended)"),
+            mode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, "Fill screen", "No black bars; zooms in, cuts the edges"),
             mode(AspectRatioFrameLayout.RESIZE_MODE_FILL, "Stretch", "Fills the screen; changes the shape"),
         ))
     }
@@ -751,7 +752,7 @@ class PlayerActivity : ComponentActivity() {
             if (v.frameRate > 0) sb.append("  ·  " + "%.3f".format(Locale.US, v.frameRate).trimEnd('0').trimEnd('.') + " fps")
             sb.append("  ·  $hdr\n")
             sb.append("Decoder: ${videoDecoder.ifBlank { "…" }}${if (hardware(videoDecoder)) " (hardware)" else ""}\n")
-            sb.append("Shown at the file's own resolution on the TV's video layer\n")
+            sb.append("Picture: ${shownAs(v)}\n")
         } else sb.append("…\n")
         sb.append("\nAUDIO\n")
         if (a != null) {
@@ -762,6 +763,21 @@ class PlayerActivity : ComponentActivity() {
         val f = File(path)
         sb.append("\nFILE\n${f.name}\n${fmtBytes(f.length())}  ·  speed ${p.playbackParameters.speed}×")
         return sb.toString()
+    }
+
+    /** What the picture mode does to this film, worked out from the film's shape and the screen's. */
+    private fun shownAs(v: Format): String {
+        val film = v.width * v.pixelWidthHeightRatio / v.height.coerceAtLeast(1)
+        val screen = video.width.toFloat() / video.height.coerceAtLeast(1)
+        if (film <= 0f || screen <= 0f) return "…"
+        val off = maxOf(film / screen, screen / film)   // 1 = same shape as the screen
+        return when {
+            video.resizeMode == AspectRatioFrameLayout.RESIZE_MODE_FIT -> "Original, the whole film"
+            off < 1.01f -> "the whole film (it has the screen's shape)"
+            video.resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM ->
+                "Fill screen, ${Math.round((1 - 1 / off) * 100)}% of the ${if (film > screen) "width" else "height"} is cut off"
+            else -> "Stretch, ${Math.round((off - 1) * 100)}% too ${if (film > screen) "tall" else "wide"}"
+        }
     }
 
     private fun hardware(name: String) =
