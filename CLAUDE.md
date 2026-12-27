@@ -21,7 +21,7 @@ the TV backup, screenshots or the owner's Refract export. Scan every diff for th
 - Any title with a Japanese track plays Japanese audio with Arabic subtitles; a manual pick for a title wins.
 - Arabic subtitles come first everywhere. Styling is shown only when an `.ass` file already has it, never invented; "Original style" turns it off.
 - Playback always starts at the beginning. A title that is only opened for a moment keeps its old place and its "watched" mark (`Watch.kt`).
-- The picture mode is remembered for each title, "Original" unless changed.
+- The picture mode is remembered for each title, "Original" unless changed. Only Original and Fill screen exist: the owner had Stretch removed.
 - Season cards wear the show's other posters; holding OK on one puts the next poster there.
 - "Opening…" appears only after 10 seconds. The screensaver changes picture every 40 seconds (asked for 30 to 45).
 - To TV is plain dark with native Windows title buttons: no logo, no colours, no pink. Its window stays open after sending.
@@ -33,6 +33,7 @@ Ethernet is 100 Mbit (about 11 MB/s at best). The library is in `Movies/` on the
 
 - The GPU is weak: one backdrop image with everything baked in, no shadows, no constant motion.
 - The app sees the SSD through a slow layer: players need big reads (`FastFileSource`, 512 KB), or long 4K files take 12 s to open.
+- The video layer keeps its old size and crop while paused: a changed picture mode needs a new frame (`redrawPaused`).
 - Frames grabbed from HEVC video come out green; `Store.kt` detects this.
 - TCL ignores the normal "default Home" choice while Google's launcher is enabled; `make-aurora-home.ps1` handles it.
 - `KeyService` (remote buttons) was once found switched off for no known reason. Check it if the gear, YouTube or Netflix buttons stop working.

@@ -711,16 +711,38 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun openPicture(from: View) {
+        val v = player?.videoFormat
+        val cut = v?.let { cutByFilling(it) }
+        // most shows are the TV's own shape: both modes would look the same, so there is nothing to choose
+        if (cut == "") return openPanel(from, "Picture", "Nothing to change for this one",
+            listOf(Item("Original", "Already fills the screen, nothing is cut off", true) {}))
         val cur = video.resizeMode
         fun mode(m: Int, label: String, detail: String) = Item(label, detail, cur == m) {
-            video.resizeMode = m
+            if (video.resizeMode != m) { video.resizeMode = m; redrawPaused() }
             prefs.edit().putInt("resize:$titleKey", m).apply()
             if (info.visibility == View.VISIBLE) info.text = infoText()
         }
         openPanel(from, "Picture", "For this title. Only Original shows the film as it was made", listOf(
-            mode(AspectRatioFrameLayout.RESIZE_MODE_FIT, "Original", "Whole film, original shape (recommended)"),
-            mode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, "Fill screen", "No black bars; zooms in, cuts the edges"),
+            mode(AspectRatioFrameLayout.RESIZE_MODE_FIT, "Original", "Whole film, with black bars (recommended)"),
+            mode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, "Fill screen", "No black bars; " + (cut?.let { "cuts off $it" } ?: "cuts the edges")),
         ))
+    }
+
+    /**
+     * The TV's video layer takes a new picture size only together with a new frame, so while paused the old mode
+     * stayed on the screen. Showing the frame again brings the new one. The player ignores a jump to exactly where
+     * it already is, hence the 1 ms.
+     */
+    private fun redrawPaused() {
+        handler.removeCallbacks(redraw)
+        handler.postDelayed(redraw, 150)   // once the new size has reached the video layer
+    }
+    private val redraw = Runnable {
+        val p = player ?: return@Runnable
+        if (p.isPlaying || p.playbackState != Player.STATE_READY) return@Runnable
+        val at = p.currentPosition
+        p.seekTo(if (at > 0) at - 1 else 1)
+        diag("picture mode changed while paused: frame shown again")
     }
 
     private fun openSpeed(from: View) {
@@ -766,17 +788,22 @@ class PlayerActivity : ComponentActivity() {
         return sb.toString()
     }
 
-    /** What the picture mode does to this film, worked out from the film's shape and the screen's. */
-    private fun shownAs(v: Format): String {
-        val film = v.width * v.pixelWidthHeightRatio / v.height.coerceAtLeast(1)
-        val screen = video.width.toFloat() / video.height.coerceAtLeast(1)
-        if (film <= 0f || screen <= 0f) return "…"
+    /** What Fill screen cuts off this film ("26% of the width"); "" when it has the screen's shape, null when not known yet. */
+    private fun cutByFilling(v: Format): String? {
+        if (v.width <= 0 || v.height <= 0 || video.width == 0 || video.height == 0) return null
+        val film = v.width * v.pixelWidthHeightRatio / v.height
+        val screen = video.width.toFloat() / video.height
         val off = maxOf(film / screen, screen / film)   // 1 = same shape as the screen
+        if (off < 1.01f) return ""
+        return "${Math.round((1 - 1 / off) * 100)}% of the ${if (film > screen) "width" else "height"}"
+    }
+
+    private fun shownAs(v: Format): String {
+        val cut = cutByFilling(v) ?: return "…"
         return when {
-            video.resizeMode == AspectRatioFrameLayout.RESIZE_MODE_FIT -> "Original, the whole film"
-            off < 1.01f -> "the whole film (it has the screen's shape)"
-            else ->
-                "Fill screen, ${Math.round((1 - 1 / off) * 100)}% of the ${if (film > screen) "width" else "height"} is cut off"
+            cut == "" -> "the whole film, fills the screen"
+            video.resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Fill screen, $cut is cut off"
+            else -> "Original, the whole film"
         }
     }
 
