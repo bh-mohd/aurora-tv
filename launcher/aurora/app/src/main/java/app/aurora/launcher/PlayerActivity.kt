@@ -256,7 +256,9 @@ class PlayerActivity : ComponentActivity() {
         nextBtn.visibility = if (queue.isNotEmpty()) View.VISIBLE else View.GONE
         titleKey = when (val it = Current.library?.byPath?.get(p)) { is Episode -> it.show.key; is Movie -> it.key; else -> "file:$p" }
         keepChoices(f)
-        video.resizeMode = prefs.getInt("resize:$titleKey", AspectRatioFrameLayout.RESIZE_MODE_FIT)
+        // only these two modes exist; a title once set to the old "Stretch" goes back to Original
+        video.resizeMode = if (prefs.getInt("resize:$titleKey", 0) == AspectRatioFrameLayout.RESIZE_MODE_ZOOM)
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
 
         resumeOffer = start
         startAt = 0L
@@ -718,7 +720,6 @@ class PlayerActivity : ComponentActivity() {
         openPanel(from, "Picture", "For this title. Only Original shows the film as it was made", listOf(
             mode(AspectRatioFrameLayout.RESIZE_MODE_FIT, "Original", "Whole film, original shape (recommended)"),
             mode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, "Fill screen", "No black bars; zooms in, cuts the edges"),
-            mode(AspectRatioFrameLayout.RESIZE_MODE_FILL, "Stretch", "Fills the screen; changes the shape"),
         ))
     }
 
@@ -774,9 +775,8 @@ class PlayerActivity : ComponentActivity() {
         return when {
             video.resizeMode == AspectRatioFrameLayout.RESIZE_MODE_FIT -> "Original, the whole film"
             off < 1.01f -> "the whole film (it has the screen's shape)"
-            video.resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM ->
+            else ->
                 "Fill screen, ${Math.round((1 - 1 / off) * 100)}% of the ${if (film > screen) "width" else "height"} is cut off"
-            else -> "Stretch, ${Math.round((off - 1) * 100)}% too ${if (film > screen) "tall" else "wide"}"
         }
     }
 
