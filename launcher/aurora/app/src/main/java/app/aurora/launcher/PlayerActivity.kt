@@ -69,6 +69,8 @@ class PlayerActivity : ComponentActivity() {
 
         // Small, Medium, Large: text height as a share of the screen's, about 32, 38 and 46 of its 1080 lines
         private val SUB_SIZES = floatArrayOf(0.030f, 0.035f, 0.043f)
+        // the same for speech in styled files, whose fonts are measured with the space around the letters
+        private val STYLED_SIZES = floatArrayOf(0.050f, 0.058f, 0.071f)
     }
 
     private lateinit var video: PlayerView
@@ -412,7 +414,7 @@ class PlayerActivity : ComponentActivity() {
         if (file == null) return
         styledFile = file
         val v = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }?.getTrackFormat(0)
-        styled.open(file, v?.width ?: 0, v?.height ?: 0) { ok, note ->
+        styled.open(file, v?.width ?: 0, v?.height ?: 0, STYLED_SIZES[prefs.getInt("subSize", 1).coerceIn(0, 2)]) { ok, note ->
             diag("styled subtitles: $note")
             if (ok) {
                 subs.alpha = 0f
@@ -703,7 +705,12 @@ class PlayerActivity : ComponentActivity() {
         }
         val size = prefs.getInt("subSize", 1)
         listOf("Small", "Medium", "Large").forEachIndexed { i, n ->
-            items += Item("Text size: $n", null, size == i) { prefs.edit().putInt("subSize", i).apply(); styleSubtitles() }
+            items += Item("Text size: $n", null, size == i) {
+                prefs.edit().putInt("subSize", i).apply()
+                styleSubtitles()
+                dropStyled()   // loaded again with speech in the new size
+                syncStyled(p.currentTracks)
+            }
         }
         val look = prefs.getInt("subLook", 0)
         listOf("Soft shadow" to "Clean, like streaming apps (recommended)", "Outline" to "Thin black edge", "Dark box" to "Easiest to read on bright scenes")

@@ -83,6 +83,78 @@ object Subs {
             kept.joinToString("\n") { l -> l.p.mapIndexed { i, v -> if (i == 2) l.end else v }.joinToString(",") } + "\n"
     }
 
+    /** Style names that mean a song, a sign or a title, never speech: "OP", "Op-ARABIC", "ED - Copy", "Sign #1", "ep title". */
+    private val NOT_SPEECH = Regex("""(?i)(^|[^\p{L}])(op|ed|opening|ending|songs?|lyrics?|kara|karaoke|rom|romaji|insert|signs?|copy|\w*title|credits?|\w*card|\w*board|score|logo)($|[^\p{L}])""")
+    /** Codes that put a line in a chosen place, cut it, draw it or sing it: a sign or a song. */
+    private val PLACED = Regex("""\\(pos|move|org|i?clip|[kK][of]?\d|p[1-9])""")
+    private val INLINE_SIZE = Regex("""\\fs(\d+(?:\.\d+)?)""")
+    private val INLINE_STYLE = Regex("""\\r([^\\}]+)""")
+    private const val SMALL = "~small"
+
+    /**
+     * Styled subtitles with only the spoken lines smaller: at most [share] of the screen's height, never enlarged.
+     * Spoken lines move to a smaller copy of their style; signs and songs keep theirs, even one that shares a style with speech.
+     * A style is speech when its name does not say otherwise and most of its lines are not put in a chosen place.
+     * Gives the new text and a note for the log; the text comes back as it was when there is nothing to change.
+     */
+    fun smallerSpeech(text: String, share: Float): Pair<String, String> {
+        val lines = text.lines()
+        val height = lines.firstOrNull { it.startsWith("PlayResY:", true) }?.substringAfter(':')?.trim()?.toFloatOrNull()?.takeIf { it > 0 }
+            ?: return text to "speech size kept: no screen size in the file"
+        class Use(var all: Int = 0, var free: Int = 0)
+        val uses = HashMap<String, Use>()
+        fun free(p: List<String>) = p[8].isBlank() && !PLACED.containsMatchIn(p[9])
+        for (l in lines) {
+            val p = parts(l) ?: continue
+            val u = uses.getOrPut(p[3].trim()) { Use() }
+            u.all++
+            if (free(p)) u.free++
+        }
+        val speech = uses.filter { (n, u) -> u.free >= u.all * 0.7 && !NOT_SPEECH.containsMatchIn(n) }.keys
+
+        var format: List<String>? = null
+        val factor = HashMap<String, Float>()   // speech styles that are too big
+        val out = ArrayList<String>(lines.size + 8)
+        for (l in lines) {
+            out += l
+            if (format == null && l.startsWith("Format:") && l.contains("Fontsize", true))
+                format = l.substringAfter(':').split(',').map { it.trim().lowercase() }
+            if (!l.startsWith("Style:")) continue
+            val f = format ?: continue
+            val v = l.substringAfter(':').split(',').map { it.trim() }.toMutableList()
+            if (v.size != f.size) continue
+            fun at(name: String) = f.indexOf(name)
+            fun number(name: String) = v.getOrNull(at(name))?.toFloatOrNull()
+            val name = v[at("name").coerceAtLeast(0)]
+            if (name !in speech) continue
+            val size = number("fontsize") ?: continue
+            val by = share * height / (size * (number("scaley") ?: 100f) / 100f)
+            factor.remove(name)   // defined twice: the last one counts
+            if (!(by > 0f && by < 1f)) continue
+            factor[name] = by
+            for (n in listOf("fontsize", "outline", "shadow", "spacing")) number(n)?.let { v[at(n)] = decimal(it * by) }
+            v[at("name")] = name + SMALL
+            out += "Style: " + v.joinToString(",")
+        }
+        if (factor.isEmpty()) return text to "speech size kept"
+
+        var changed = 0
+        for (i in out.indices) {
+            val p = parts(out[i]) ?: continue
+            val by = factor[p[3].trim()] ?: continue
+            if (!free(p)) continue
+            changed++
+            val words = p[9]
+                .replace(INLINE_SIZE) { m -> m.groupValues[1].toFloat().let { if (it == 0f) m.value else "\\fs" + decimal(it * by) } }
+                .replace(INLINE_STYLE) { m -> if (m.groupValues[1].trim() in factor) "\\r" + m.groupValues[1].trim() + SMALL else m.value }
+            out[i] = (p.take(3) + (p[3].trim() + SMALL) + p.subList(4, 9) + words).joinToString(",")
+        }
+        return out.joinToString("\n") to "speech smaller in $changed of ${uses.values.sumOf { it.all }} lines (" +
+            factor.entries.joinToString { "${it.key} ${Math.round(it.value * 100)}%" } + ")"
+    }
+
+    private fun decimal(x: Float) = String.format(java.util.Locale.US, "%.2f", x)
+
     private fun isDrawing(t: String): Boolean {
         var i = t.indexOf("\\p")
         while (i >= 0) { if (i + 2 < t.length && t[i + 2] in '1'..'9') return true; i = t.indexOf("\\p", i + 2) }

@@ -20,6 +20,7 @@ the TV backup, screenshots or the owner's Refract export. Scan every diff for th
 - Episode cards show no stills (spoilers). "Just added" has no subtitle line.
 - Any title with a Japanese track plays Japanese audio with Arabic subtitles; a manual pick for a title wins.
 - Arabic subtitles come first everywhere. Styling is shown only when an `.ass` file already has it, never invented; "Original style" turns it off.
+  Only its spoken lines are made smaller, to follow "Text size" (`Subs.smallerSpeech`); signs and songs stay as made.
 - Playback always starts at the beginning. A title that is only opened for a moment keeps its old place and its "watched" mark (`Watch.kt`).
 - The picture mode is remembered for each title, "Original" unless changed. Only Original and Fill screen exist: the owner had Stretch removed.
 - Season cards wear the show's other posters; holding OK on one puts the next poster there.

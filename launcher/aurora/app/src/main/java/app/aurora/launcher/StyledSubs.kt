@@ -15,7 +15,7 @@ import io.github.peerless2012.ass.AssTrack
 import java.io.File
 
 /**
- * Draws .ass subtitles the way their makers designed them: signs in the place and style of the original, coloured
+ * Draws .ass subtitles the way their makers designed them, but with smaller speech (`Subs.smallerSpeech`): signs in the place and style of the original, coloured
  * and moving song lines. libass (the engine VLC uses) works out each picture on its own thread; this view, laid
  * exactly over the film, draws the pieces. Fonts come from the TV and from a "Fonts" folder inside Movies.
  */
@@ -57,8 +57,8 @@ class StyledSubs(c: Context) : View(c) {
     @Volatile private var sum = 0L
     @Volatile private var worst = 0L
 
-    /** Loads a subtitle file. [done] says whether it can be shown; until then keep showing the plain text. */
-    fun open(file: File, videoW: Int, videoH: Int, done: (Boolean, String) -> Unit) {
+    /** Loads a subtitle file, with speech at most [speech] of the screen's height. [done] says whether it can be shown; until then keep showing the plain text. */
+    fun open(file: File, videoW: Int, videoH: Int, speech: Float, done: (Boolean, String) -> Unit) {
         close()
         val my = turn
         worker.post {
@@ -66,14 +66,14 @@ class StyledSubs(c: Context) : View(c) {
             val problem = runCatching {
                 val r = engine(context.applicationContext)
                 val t1 = System.currentTimeMillis()
-                val text = Subs.text(file) ?: error("unreadable")
+                val (text, note) = Subs.smallerSpeech(Subs.text(file) ?: error("unreadable"), speech)
                 val t = ass!!.createTrack()
                 t.readBuffer(text.toByteArray(Charsets.UTF_8))
                 track = t
                 r.setTrack(t)
                 if (videoW > 0 && videoH > 0) r.setStorageSize(videoW, videoH)
                 frameW = 0
-                "engine ${t1 - t0} ms, file ${System.currentTimeMillis() - t1} ms"
+                "engine ${t1 - t0} ms, file ${System.currentTimeMillis() - t1} ms, $note"
             }
             post {
                 if (my != turn) return@post
