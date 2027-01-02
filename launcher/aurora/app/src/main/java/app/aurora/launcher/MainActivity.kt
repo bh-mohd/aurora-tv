@@ -135,14 +135,8 @@ class MainActivity : ComponentActivity(), CardListener {
 
     override fun onResume() {
         super.onResume()
-        Apps.homeInFront = true
         lastBackdrop?.let { b -> lifecycleScope.launch(Dispatchers.Default) { Frost.set(b) } }   // after the episode screen
         rescan()
-    }
-
-    override fun onPause() {
-        Apps.homeInFront = false
-        super.onPause()
     }
 
     override fun onDestroy() {
@@ -339,7 +333,7 @@ class MainActivity : ComponentActivity(), CardListener {
         if (card.kind == Kind.APP) {
             addTag("App")
             setTitle(card.title, null, card.id)
-            metaV.text = "Opens the app"
+            metaV.text = "Opens the app   ·   Stuck? Hold OK, then choose Force stop"
             primaryText.text = "▶  Open"
             primaryProg.visibility = View.GONE; primaryLeft.visibility = View.GONE; secondary.visibility = View.GONE
             return
@@ -508,6 +502,11 @@ class MainActivity : ComponentActivity(), CardListener {
             card.movie != null -> PlayerActivity.play(this, card.movie.file, emptyList())
             card.show != null -> startActivity(Intent(this, EpisodesActivity::class.java).putExtra("show", card.show.key))
         }
+    }
+
+    override fun onCardHeld(card: Card): Boolean {
+        Apps.page(this, card.pkg ?: return false)
+        return true
     }
 
     // backup for the remote's gear/YouTube/Netflix buttons while Aurora is on screen

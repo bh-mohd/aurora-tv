@@ -63,6 +63,7 @@ class Row(val title: String, val sub: String, val cards: List<Card>)
 interface CardListener {
     fun onCardFocused(row: Int, card: Card)
     fun onCardClicked(card: Card)
+    fun onCardHeld(card: Card): Boolean
 }
 
 /** Picks the best picture for a card: TMDB art, then a grabbed frame, then a colour gradient. */
@@ -203,6 +204,7 @@ class CardAdapter(
             }
         }
         v.setOnClickListener { l.onCardClicked(c) }
+        v.setOnLongClickListener { l.onCardHeld(c) }
         // keep left/right inside the row: at either end, swallow the key instead of jumping to another row
         v.setOnKeyListener { _, keyCode, event ->
             if (event.action != android.view.KeyEvent.ACTION_DOWN) return@setOnKeyListener false
