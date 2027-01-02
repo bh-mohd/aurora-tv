@@ -16,7 +16,6 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.dispose
 import coil.load
-import kotlinx.coroutines.CoroutineScope
 import java.io.File
 
 val EASE = PathInterpolator(0.2f, 0.8f, 0.2f, 1f)
@@ -67,7 +66,7 @@ interface CardListener {
 }
 
 /** Picks the best picture for a card: TMDB art, then a grabbed frame, then a colour gradient. */
-class ImageBinder(private val ctx: Context, private val scope: CoroutineScope) {
+class ImageBinder(private val ctx: Context) {
     fun bind(h: CardAdapter.VH, c: Card) {
         if (c.kind == Kind.APP) {
             h.appIcon?.setImageDrawable(appArt(c.pkg ?: return))
@@ -88,7 +87,7 @@ class ImageBinder(private val ctx: Context, private val scope: CoroutineScope) {
             else -> {
                 img.dispose()   // a poster still loading for the card's previous title must not land here
                 img.setImageDrawable(ph)
-                c.video?.let { Thumbs.request(ctx, it, scope) }
+                c.video?.let { Thumbs.request(ctx, it) }
             }
         }
     }

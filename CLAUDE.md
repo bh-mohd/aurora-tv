@@ -37,6 +37,9 @@ Ethernet is 100 Mbit (about 11 MB/s at best). The library is in `Movies/` on the
 - The video layer keeps its old size and crop while paused: a changed picture mode needs a new frame (`redrawPaused`).
 - Frames grabbed from HEVC video come out green; `Store.kt` detects this.
 - TCL ignores the normal "default Home" choice while Google's launcher is enabled; `make-aurora-home.ps1` handles it.
+- Turning the TV off is only a sleep: apps stay in memory. The SSD is taken away about a second later (Android ends apps that still have a file on it
+  open) and is back about 3 seconds after turning on. The player closes its file when it is left and waits for the SSD afterwards (`letGo`, `reopen`).
+- Prime Video can come back from that sleep as a black screen. `Apps.kt` closes its old copy the first time it is opened after the TV was off.
 - `KeyService` (remote buttons) was once found switched off for no known reason. Check it if the gear, YouTube or Netflix buttons stop working.
 
 ## Rules that live in two places

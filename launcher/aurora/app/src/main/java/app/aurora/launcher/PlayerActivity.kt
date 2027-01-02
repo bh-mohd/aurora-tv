@@ -173,7 +173,7 @@ class PlayerActivity : ComponentActivity() {
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 diag("state ${when (state) { Player.STATE_BUFFERING -> "loading"; Player.STATE_READY -> "ready"; Player.STATE_ENDED -> "ended"; else -> "idle" }} after ${System.currentTimeMillis() - loadedAt} ms")
-                if (state == Player.STATE_READY && !ready) { ready = true; if (osd.tag == "opening") { handler.removeCallbacks(hideOsd); hideOsd.run() } }
+                if (state == Player.STATE_READY) { ready = true; if (osd.tag == "opening") { handler.removeCallbacks(hideOsd); hideOsd.run() } }
                 if (state == Player.STATE_ENDED) onEnded()
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { diag("play=$playWhenReady reason=$reason after ${System.currentTimeMillis() - loadedAt} ms") }
@@ -213,6 +213,13 @@ class PlayerActivity : ComponentActivity() {
                     pl.prepare()
                     pl.seekTo(at)
                     diag("carried on at ${fmt(at)} (attempt $recoveries)")
+                    return
+                }
+                // the SSD dropped out (it does each time the TV is turned off): wait for it and carry on from the same spot
+                if (pl != null && recoveries < 3 && error.errorCode in 2000..2999) {
+                    recoveries++
+                    diag("file lost at ${fmt(pl.currentPosition)} (attempt $recoveries)")
+                    handler.postDelayed({ reopen() }, 1000)
                     return
                 }
                 Toast.makeText(this@PlayerActivity, "Can't play this file (${error.errorCodeName})", Toast.LENGTH_LONG).show()
@@ -315,10 +322,51 @@ class PlayerActivity : ComponentActivity() {
                 .setPreferredAudioLanguages(*audio.filterNotNull().distinct().toTypedArray())
                 .build()
             setMediaItem(item, startAt)   // always from the beginning; see the "press OK to continue" note
+            if (away) return   // the TV was turned off meanwhile: opened when you are back
             prepare()
             playWhenReady = true
         }
     }
+
+    /**
+     * Closes the file and keeps the place. Turning the TV off takes the SSD away, and Android then ends every app that
+     * still has a file on it open; if Aurora survived that, its player was left with a dead file.
+     */
+    private fun letGo() {
+        away = true
+        handler.removeCallbacks(waitForFile)
+        val p = player ?: return
+        p.pause()
+        save()
+        if (p.playbackState != Player.STATE_IDLE) { p.stop(); diag("file closed at ${fmt(p.currentPosition)}") }
+    }
+
+    /** Opens the file again where it was, as soon as the SSD is there. It goes on playing only if it was playing. */
+    private fun reopen() {
+        waits = 0
+        handler.removeCallbacks(waitForFile)
+        handler.post(waitForFile)
+    }
+
+    private val waitForFile: Runnable = Runnable {
+        val p = path
+        if (!closed()) return@Runnable
+        Thread {   // asking a drive that is just waking up can take a moment
+            val there = File(p).canRead()
+            handler.post { if (path == p && !away && closed()) fileIs(there) }
+        }.start()
+    }
+
+    private fun fileIs(there: Boolean) {
+        if (there) { diag("file opened again after $waits waits"); player?.prepare(); return }
+        waits++
+        if (waits > 60) { osd("The SSD is not connected. Press OK to try again", 10_000); return }
+        if (waits == 6) { osd("Waiting for the SSD…", 30_000); osd.tag = "opening" }
+        handler.postDelayed(waitForFile, 500)
+    }
+
+    /** A film is chosen but its file is not open: after an error, or after the TV was off. */
+    private fun closed() = player?.let { it.playbackState == Player.STATE_IDLE && it.mediaItemCount > 0 } == true
 
     /** "Show S01E05 Title.en.srt" next to "Show S01E05 Title.mkv"; in a folder with one video, every subtitle file. */
     private fun subtitlesFor(f: File): List<File> {
@@ -523,7 +571,15 @@ class PlayerActivity : ComponentActivity() {
 
     private fun togglePlay() {
         val p = player ?: return
-        if (!ready && p.playerError == null) return   // still opening: OK must not pause it before it starts
+        if (closed()) {   // OK on a film that stopped with an error did nothing before
+            recoveries = 0
+            p.playWhenReady = true
+            reopen()
+            updatePlayButton()
+            showPausedPill()
+            return
+        }
+        if (!ready) return   // still opening: OK must not pause it before it starts
         if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
         p.playWhenReady = !p.playWhenReady
         updatePlayButton()
@@ -915,7 +971,7 @@ class PlayerActivity : ComponentActivity() {
         // media keys work in every state
         when (code) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if (down) togglePlay(); return true }
-            KeyEvent.KEYCODE_MEDIA_PLAY -> { if (down) { player?.play(); updatePlayButton() }; return true }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> { if (down) { if (closed()) togglePlay() else { player?.play(); updatePlayButton() } }; return true }
             KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (down) { player?.pause(); updatePlayButton() }; return true }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) seekBy(30_000); return true }
             KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) seekBy(-30_000); return true }
@@ -1005,6 +1061,8 @@ class PlayerActivity : ComponentActivity() {
     private var ready = false
     private var ticks = 0
     private var startAt = 0L
+    private var away = false   // another app is in front, or the TV is off
+    private var waits = 0
     private var droppedTotal = 0
     /** a slow file: say so, rather than a black screen that looks stuck */
     private val showOpening = Runnable { if (!ready && osd.tag != "resume") { osd("Opening…", 30_000); osd.tag = "opening" } }
@@ -1015,11 +1073,24 @@ class PlayerActivity : ComponentActivity() {
         handler.postDelayed(saver, 5000)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (!away) return
+        away = false
+        recoveries = 0
+        if (closed()) reopen()
+    }
+
+    override fun onPause() {
+        // the TV is being turned off: the SSD goes about a second later, and onStop can come too late
+        if (!getSystemService(android.os.PowerManager::class.java).isInteractive) letGo()
+        super.onPause()
+    }
+
     override fun onStop() {
         nowPlaying = null
-        save()
+        letGo()
         handler.removeCallbacks(saver)
-        player?.pause()
         super.onStop()
     }
 

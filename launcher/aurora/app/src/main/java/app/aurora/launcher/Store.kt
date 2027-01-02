@@ -5,13 +5,16 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 /** Where you stopped in each file. */
 object Progress {
@@ -58,7 +61,8 @@ fun fmtBytes(b: Long): String = when {
 
 /** Frames grabbed from the videos, used until real posters exist. Saved once, reused forever. */
 object Thumbs {
-    private val failed = HashSet<String>()
+    private val failed = ConcurrentHashMap.newKeySet<String>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)   // not a screen's: one that closes would leave the queue stuck
     private val queue = LinkedHashSet<String>()
     private var running = false
     var onReady: (() -> Unit)? = null
@@ -68,14 +72,14 @@ object Thumbs {
 
     fun ready(c: Context, video: File): File? = file(c, video).takeIf { it.exists() }
 
-    fun request(c: Context, video: File, scope: CoroutineScope) {
+    fun request(c: Context, video: File) {
         if (ready(c, video) != null || video.path in failed) return
         synchronized(queue) {
             if (!queue.add(video.path) || running) return
             running = true
         }
         val app = c.applicationContext
-        scope.launch(Dispatchers.IO) {
+        scope.launch {
             while (true) {
                 val path = synchronized(queue) {
                     val next = queue.firstOrNull()
@@ -83,7 +87,7 @@ object Thumbs {
                     next
                 } ?: break
                 val ok = runCatching { grab(app, File(path)) }.getOrDefault(false)
-                if (!ok) failed.add(path) else withContext(Dispatchers.Main) { onReady?.invoke() }
+                if (!ok) { if (File(path).exists()) failed.add(path) } else withContext(Dispatchers.Main) { onReady?.invoke() }
             }
         }
     }
@@ -146,8 +150,8 @@ object Art {
 
     data class Ep(val number: Int, val name: String?, val still: String?, val runtime: Int)
 
-    private val cache = HashMap<String, Info>()
-    private val failed = HashSet<String>()
+    private val cache = ConcurrentHashMap<String, Info>()
+    private val failed = ConcurrentHashMap.newKeySet<String>()   // TMDB knows nothing under that name
     private var loaded = false
 
     private fun apiKey(c: Context): String? =
@@ -200,20 +204,27 @@ object Art {
         File(c.filesDir, CACHE).writeText(o.toString())
     }
 
+    private val fetching = Any()
+
     /** Looks up anything not cached yet. Returns true if something new arrived. */
-    fun fetch(c: Context, lib: Library): Boolean {
+    fun fetch(c: Context, lib: Library): Boolean = synchronized(fetching) {   // Home asks each time it opens: one at a time
         val key = apiKey(c) ?: return false
         load(c)
         var changed = false
+        var trouble = 0
         val jobs = lib.movies.map { Triple(it.key, it.title, it.year) to false } +
             lib.shows.map { Triple(it.key, it.title, null as Int?) to true }
         for ((t, tv) in jobs) {
             val (k, title, year) = t
             if (cache.containsKey(k) || k in failed) continue
-            val info = runCatching { search(key, title, year, tv) }.getOrNull()
+            val info = try { search(key, title, year, tv) } catch (_: IOException) {
+                // no network (the TV was just turned on): not the title's fault, so it is asked again next time
+                if (++trouble >= 2) break
+                continue
+            } catch (_: Exception) { null }
             if (info != null) { cache[k] = info; changed = true } else failed.add(k)
         }
-        if (changed) save(c)
+        if (changed) runCatching { save(c) }
         return changed
     }
 
@@ -343,7 +354,7 @@ object Art {
         con.readTimeout = 8000
         con.setRequestProperty("Accept", "application/json")
         if (bearer) con.setRequestProperty("Authorization", "Bearer $key")
-        if (con.responseCode != 200) return null
+        if (con.responseCode != 200) throw IOException("TMDB answered ${con.responseCode}")
         val results = JSONObject(con.inputStream.bufferedReader().readText()).optJSONArray("results") ?: return null
         if (results.length() == 0) return null
         // Many titles share a name ("Dark"): prefer exact title matches, then the most-voted one

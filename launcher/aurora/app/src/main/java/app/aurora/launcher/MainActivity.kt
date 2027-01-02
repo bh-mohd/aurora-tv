@@ -32,6 +32,7 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,9 +71,11 @@ class MainActivity : ComponentActivity(), CardListener {
     private var pendingHero: Runnable? = null
 
     private val apps = listOf(
-        Triple("com.google.android.youtube.tv", "YouTube", 0xFFFF2A2A.toInt()),
-        Triple("com.amazon.amazonvideo.livingroom", "Prime Video", 0xFF1A98FF.toInt()),
+        Triple(Apps.YOUTUBE, "YouTube", 0xFFFF2A2A.toInt()),
+        Triple(Apps.PRIME, "Prime Video", 0xFF1A98FF.toInt()),
     )
+
+    private val thumbReady: () -> Unit = { refreshImages() }
 
     private val mountReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) = rescan()
@@ -100,7 +103,7 @@ class MainActivity : ComponentActivity(), CardListener {
             override fun onScrollStateChanged(rv: RecyclerView, state: Int) { if (state == RecyclerView.SCROLL_STATE_IDLE) Frost.refresh() }
         })
 
-        images = ImageBinder(this, lifecycleScope)
+        images = ImageBinder(this)
         rowsAdapter = RowsAdapter(this, images)
         rowsRv.layoutManager = object : LinearLayoutManager(this) {
             // we scroll rows ourselves so the focused row always lands in the same place
@@ -111,7 +114,7 @@ class MainActivity : ComponentActivity(), CardListener {
         rowsRv.adapter = rowsAdapter
         rowsRv.itemAnimator = null
 
-        Thumbs.onReady = { refreshImages() }
+        Thumbs.onReady = thumbReady
         // files from To TV on the PC: keep the receiver running, refresh the library when they arrive
         ReceiverService.onNewFiles = { rescan() }
         ReceiverService.start(this)
@@ -119,6 +122,7 @@ class MainActivity : ComponentActivity(), CardListener {
             addAction(Intent.ACTION_MEDIA_MOUNTED)
             addAction(Intent.ACTION_MEDIA_UNMOUNTED)
             addAction(Intent.ACTION_MEDIA_REMOVED)
+            addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
             addDataScheme("file")
         })
         onBackPressedDispatcher.addCallback(this) { if (focusedRow != 0) focusFirst() }
@@ -131,13 +135,19 @@ class MainActivity : ComponentActivity(), CardListener {
 
     override fun onResume() {
         super.onResume()
+        Apps.homeInFront = true
         lastBackdrop?.let { b -> lifecycleScope.launch(Dispatchers.Default) { Frost.set(b) } }   // after the episode screen
         rescan()
     }
 
+    override fun onPause() {
+        Apps.homeInFront = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
         unregisterReceiver(mountReceiver)
-        Thumbs.onReady = null
+        if (Thumbs.onReady === thumbReady) Thumbs.onReady = null   // a newer Home may already be there
         super.onDestroy()
     }
 
@@ -160,10 +170,17 @@ class MainActivity : ComponentActivity(), CardListener {
                     show(cached)
                 }
             }
-            val lib = withContext(Dispatchers.IO) {
+            suspend fun scan() = withContext(Dispatchers.IO) {
                 Art.load(this@MainActivity)
                 if (ok) Art.importKey(this@MainActivity, Scanner.volumes(this@MainActivity))
                 if (ok) Scanner.scan(this@MainActivity) else null
+            }
+            var lib = scan()
+            if (lib != null && lib.volume == null && library?.volume != null) {
+                // the SSD goes away when the TV is turned off and is back some 3 seconds after it is turned on:
+                // keep the titles on the screen meanwhile (its return starts a new scan)
+                delay(8000)
+                lib = scan()
             }
             library = lib
             Current.library = lib
@@ -441,7 +458,7 @@ class MainActivity : ComponentActivity(), CardListener {
         val front = if (bgFront) bgA else bgB
         val back = if (bgFront) bgB else bgA
         if (src == null) {
-            card.video?.let { Thumbs.request(this, it, lifecycleScope) }
+            card.video?.let { Thumbs.request(this, it) }
             lifecycleScope.launch {
                 val bmp = withContext(Dispatchers.Default) { Backdrop.compose(null, accent).also { Frost.set(it) } }
                 if (bgKey == k) { lastBackdrop = bmp; back.setImageBitmap(bmp); crossfade(front, back) }
@@ -486,7 +503,7 @@ class MainActivity : ComponentActivity(), CardListener {
 
     override fun onCardClicked(card: Card) {
         when {
-            card.pkg != null -> launchApp(card.pkg)
+            card.pkg != null -> Apps.open(this, card.pkg)
             card.episode != null -> PlayerActivity.playEpisode(this, card.episode)
             card.movie != null -> PlayerActivity.play(this, card.movie.file, emptyList())
             card.show != null -> startActivity(Intent(this, EpisodesActivity::class.java).putExtra("show", card.show.key))
@@ -498,10 +515,5 @@ class MainActivity : ComponentActivity(), CardListener {
         val action = RemoteKeys.action(this, event) ?: return super.dispatchKeyEvent(event)
         if (event.action == android.view.KeyEvent.ACTION_UP) action()
         return true
-    }
-
-    private fun launchApp(pkg: String) {
-        val i = packageManager.getLeanbackLaunchIntentForPackage(pkg) ?: packageManager.getLaunchIntentForPackage(pkg) ?: return
-        startActivity(i)
     }
 }

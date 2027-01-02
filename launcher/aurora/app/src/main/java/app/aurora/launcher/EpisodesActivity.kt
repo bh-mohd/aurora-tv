@@ -99,7 +99,7 @@ class EpisodesActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // progress may have changed while a video played
-        episodesRv.adapter?.let { it.notifyItemRangeChanged(0, it.itemCount) }
+        (episodesRv.adapter as? EpisodeAdapter)?.let { it.upNext = nextUp(this, show); it.notifyItemRangeChanged(0, it.itemCount) }
     }
 
     private fun seasonName(s: Int) = if (s == 0) "Specials" else "Season $s"
@@ -218,7 +218,7 @@ class EpisodesActivity : ComponentActivity() {
 
     inner class EpisodeAdapter(val eps: List<Episode>) : RecyclerView.Adapter<EpisodeAdapter.VH>() {
         var meta: Map<Int, Art.Ep> = emptyMap()
-        private val upNext = nextUp(this@EpisodesActivity, show)
+        var upNext = nextUp(this@EpisodesActivity, show)
         private val accent = Palette.accent(show.key)
 
         init { setHasStableIds(true) }

@@ -228,7 +228,7 @@ object Scanner {
         val vol = vols.firstOrNull()
         val free = vol?.let { runCatching { StatFs(it.path).availableBytes }.getOrDefault(0L) } ?: 0L
         val withTimes = files.map { it to it.lastModified() }
-        runCatching { saveCache(ctx, vol, free, withTimes) }
+        if (vol != null) runCatching { saveCache(ctx, vol, free, withTimes) }   // SSD not there yet: keep what is known of it
         return build(withTimes, vol, free)
     }
 

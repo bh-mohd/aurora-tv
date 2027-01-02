@@ -78,7 +78,7 @@ class AuroraDream : DreamService() {
                     shown++
                     delay(40_000)   // each picture stays 40 s
                 }
-                if (shown == 0) break   // nothing has artwork (no internet yet): stop instead of spinning
+                if (shown == 0) delay(60_000)   // nothing has artwork (no internet yet): try again in a minute
             }
         }
     }

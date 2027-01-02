@@ -20,14 +20,9 @@ object RemoteKeys {
     /** The action for this button, or null if it is not one of ours. */
     fun action(c: Context, e: KeyEvent): (() -> Unit)? = when {
         hit(e, gear, 561) -> { { open(c, Intent(Settings.ACTION_SETTINGS)) } }
-        hit(e, youtube, 569) -> { { app(c, "com.google.android.youtube.tv") } }
-        hit(e, netflix, 566) -> { { app(c, "com.amazon.amazonvideo.livingroom") } }   // Netflix is gone; its button opens Prime Video
+        hit(e, youtube, 569) -> { { Apps.open(c, Apps.YOUTUBE) } }
+        hit(e, netflix, 566) -> { { Apps.open(c, Apps.PRIME) } }   // Netflix is gone; its button opens Prime Video
         else -> null
-    }
-
-    private fun app(c: Context, pkg: String) {
-        val i = c.packageManager.getLeanbackLaunchIntentForPackage(pkg) ?: c.packageManager.getLaunchIntentForPackage(pkg) ?: return
-        open(c, i)
     }
 
     private fun open(c: Context, i: Intent) {
